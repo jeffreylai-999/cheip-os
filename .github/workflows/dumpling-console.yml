@@ -55,8 +55,16 @@ jobs:
         run: |
           for pk in linux-postmarketos-qcom-msm8998 soc-qcom-msm8998 firmware-oneplus-msm8998 device-oneplus-dumpling; do
             echo "=== Building $pk ==="
-            pmbootstrap build --arch aarch64 "$pk" || { tail -n 150 "$WORK/log.txt"; exit 1; }
+            pmbootstrap build --arch aarch64 "$pk" || { echo "--- first errors in pmbootstrap log ---"; grep -n -E "error:|Error [0-9]|undefined reference|No such file" "$WORK/log.txt" | head -n 120; echo "--- end of pmbootstrap log ---"; tail -n 80 "$WORK/log.txt"; exit 1; }
           done
+
+      - name: Upload pmbootstrap log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pmbootstrap-log
+          path: ${{ env.WORK }}/log.txt
+          retention-days: 7
 
       - name: Build and export console image
         run: |
