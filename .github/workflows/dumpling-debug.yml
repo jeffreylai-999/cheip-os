@@ -26,16 +26,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Cache kernel ccache
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.local/var/pmbootstrap/cache_ccache_x86_64
-            ~/.local/var/pmbootstrap/cache_ccache_aarch64
-          key: dumpling-kernel-ccache-${{ hashFiles('devices/oneplus-dumpling/pmaports/linux-postmarketos-qcom-msm8998/**') }}
-          restore-keys: |
-            dumpling-kernel-ccache-
-
       - name: Install pmbootstrap
         run: |
           sudo apt-get update -qq
