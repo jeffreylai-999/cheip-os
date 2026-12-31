@@ -6,6 +6,12 @@ name: OnePlus 5T Console Baseline
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - port/oneplus-dumpling
+    paths:
+      - "devices/oneplus-dumpling/**"
+      - ".github/workflows/dumpling-console.yml"
 
 permissions:
   contents: read
