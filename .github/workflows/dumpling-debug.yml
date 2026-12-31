@@ -12,6 +12,7 @@ on:
     branches:
       - port/oneplus-dumpling
     paths:
+      - "devices/oneplus-dumpling/**"
       - ".github/workflows/dumpling-debug.yml"
 
 permissions:

@@ -45,6 +45,8 @@ prepare() {
 		--enable CONFIG_PSTORE_RAM \
 		--enable CONFIG_PSTORE_CONSOLE \
 		--enable CONFIG_DRM_SIMPLEDRM \
+		--enable CONFIG_DRM_MSM_MDP5 \
+		--enable CONFIG_NVMEM_QCOM_QFPROM \
 		--enable CONFIG_USB_CONFIGFS_NCM
 	make ARCH="$_carch" olddefconfig
 }
