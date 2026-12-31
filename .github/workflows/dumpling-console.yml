@@ -58,22 +58,30 @@ jobs:
             pmbootstrap build --arch aarch64 "$pk" || { echo "--- first errors in pmbootstrap log ---"; grep -n -E "error:|Error [0-9]|undefined reference|No such file" "$WORK/log.txt" | head -n 120; echo "--- end of pmbootstrap log ---"; tail -n 80 "$WORK/log.txt"; exit 1; }
           done
 
-      - name: Upload pmbootstrap log on failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: pmbootstrap-log
-          path: ${{ env.WORK }}/log.txt
-          retention-days: 7
-
-      - name: Build and export console image
+      - name: Build console image
         run: |
-          pmbootstrap -y install --no-fde --password "$PMOS_PASSWORD" || { tail -n 150 "$WORK/log.txt"; exit 1; }
+          set -x
+          echo "=== install started $(date -u) ==="
+          df -h
+          du -sh "$WORK"/* 2>/dev/null | sort -h || true
+          timeout -k 10 1800 pmbootstrap -y install --no-fde --password "$PMOS_PASSWORD" || { echo "=== install failed or timed out $(date -u) ==="; df -h; grep -n -E "error:|Error [0-9]|ERROR|failed" "$WORK/log.txt" | tail -n 60; tail -n 80 "$WORK/log.txt"; exit 1; }
+          echo "=== install done $(date -u) ==="
+          df -h
+          du -sh "$WORK"/* 2>/dev/null | sort -h || true
+          ls -lh "$WORK"/images/ || true
+
+      - name: Export and compress console image
+        run: |
+          set -x
+          echo "=== export started $(date -u) ==="
           mkdir -p out
           EXP=$(mktemp -d)
-          pmbootstrap export "$EXP"
+          timeout -k 10 600 pmbootstrap export "$EXP" || { tail -n 80 "$WORK/log.txt"; exit 1; }
+          ls -lhL "$EXP"
           cp -L "$EXP/boot.img" out/oneplus-dumpling-console-boot.img
-          xz -T0 -6 -c "$(readlink -f "$EXP/oneplus-dumpling.img")" > out/oneplus-dumpling-console.img.xz
+          echo "=== xz started $(date -u) ==="
+          timeout -k 10 1800 xz -T0 -1 -c "$(readlink -f "$EXP/oneplus-dumpling.img")" > out/oneplus-dumpling-console.img.xz
+          echo "=== xz done $(date -u) ==="
           (cd out && sha256sum oneplus-dumpling-console-boot.img oneplus-dumpling-console.img.xz > SHA256SUMS.txt)
           ls -lh out
 
@@ -82,4 +90,12 @@ jobs:
         with:
           name: oneplus-dumpling-console-baseline
           path: out/
+          retention-days: 7
+
+      - name: Upload pmbootstrap log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pmbootstrap-log
+          path: ${{ env.WORK }}/log.txt
           retention-days: 7
