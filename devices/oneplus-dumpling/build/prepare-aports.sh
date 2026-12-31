@@ -14,6 +14,6 @@ for pkg in \
 	firmware-oneplus-msm8998 \
 	device-oneplus-dumpling
 do
-	rm -rf "$PMA/device/testing/$pkg"
+	rm -rf "$PMA/device/archived/$pkg" "$PMA/device/testing/$pkg"
 	cp -r "$SRC/$pkg" "$PMA/device/testing/$pkg"
 done
