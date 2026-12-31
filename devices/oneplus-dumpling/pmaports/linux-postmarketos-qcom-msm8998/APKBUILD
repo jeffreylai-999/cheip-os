@@ -29,6 +29,7 @@ makedepends="
 source="
 	https://gitlab.com/msm8998-mainline/linux/-/archive/$_commit/linux-$_commit.tar.gz
 	$_config
+	0001-pinctrl-aw9523-fix-remove-signature.patch
 "
 builddir="$srcdir/linux-$_commit"
 
@@ -40,6 +41,7 @@ prepare() {
 		--disable CONFIG_QCOM_WDT \
 		--disable CONFIG_QCOM_CPR3 \
 		--disable CONFIG_ARM_QCOM_CPUFREQ_HW \
+		--enable CONFIG_PSTORE \
 		--enable CONFIG_PSTORE_RAM \
 		--enable CONFIG_PSTORE_CONSOLE \
 		--enable CONFIG_DRM_SIMPLEDRM \
