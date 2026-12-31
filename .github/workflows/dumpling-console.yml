@@ -25,6 +25,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Cache kernel ccache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.local/var/pmbootstrap/cache_ccache_x86_64
+            ~/.local/var/pmbootstrap/cache_ccache_aarch64
+          key: dumpling-kernel-ccache-${{ hashFiles('devices/oneplus-dumpling/pmaports/linux-postmarketos-qcom-msm8998/**') }}
+          restore-keys: |
+            dumpling-kernel-ccache-
+
       - name: Install pmbootstrap
         run: |
           sudo apt-get update -qq
@@ -47,6 +57,13 @@ jobs:
           sh devices/oneplus-dumpling/build/prepare-aports.sh "$APORTS" "$PWD"
           pmbootstrap config device oneplus-dumpling || { tail -n 60 "$WORK/log.txt"; exit 1; }
           pmbootstrap config ui console
+          # The console UI supports both init systems but defaults to systemd,
+          # whose aarch64 package is not in the binary repos pmbootstrap uses:
+          # install then compiles all of systemd under QEMU emulation (hours).
+          # Force OpenRC, which matches the archived dumpling port and our
+          # rc-update based service scripts, and uses prebuilt packages.
+          pmbootstrap config service_manager openrc
+          echo "service_manager=$(pmbootstrap config service_manager)"
           for pk in linux-postmarketos-qcom-msm8998 soc-qcom-msm8998 firmware-oneplus-msm8998 device-oneplus-dumpling; do
             pmbootstrap checksum "$pk" || { echo "::error::checksum $pk"; tail -n 80 "$WORK/log.txt"; exit 1; }
           done
@@ -64,7 +81,7 @@ jobs:
           echo "=== install started $(date -u) ==="
           df -h
           du -sh "$WORK"/* 2>/dev/null | sort -h || true
-          timeout -k 10 1800 pmbootstrap -y install --no-fde --password "$PMOS_PASSWORD" || { echo "=== install failed or timed out $(date -u) ==="; df -h; grep -n -E "error:|Error [0-9]|ERROR|failed" "$WORK/log.txt" | tail -n 60; tail -n 80 "$WORK/log.txt"; exit 1; }
+          timeout -k 10 1800 pmbootstrap -y install --password "$PMOS_PASSWORD" || { echo "=== install failed or timed out $(date -u) ==="; df -h; grep -n -E "error:|Error [0-9]|ERROR|failed" "$WORK/log.txt" | tail -n 60; tail -n 80 "$WORK/log.txt"; exit 1; }
           echo "=== install done $(date -u) ==="
           df -h
           du -sh "$WORK"/* 2>/dev/null | sort -h || true
