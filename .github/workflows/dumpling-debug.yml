@@ -1,0 +1,121 @@
+# Temporary fork workflow: builds the OnePlus 5T Debug Baseline Image
+# (plain postmarketOS console UI, mainline/6.1 fork, OpenRC), with a debug
+# kernel command line (pmos.debug-shell, verbose logging, console on screen)
+# for diagnosing early-boot problems over USB telnet and on the display.
+# Uploads boot.img as a short-lived Actions artifact (no public Release).
+# Remove this workflow before opening an upstream PR to cheipstudio-cmyk/cheip-os.
+name: OnePlus 5T Debug Baseline
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - port/oneplus-dumpling
+    paths:
+      - ".github/workflows/dumpling-debug.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      PMOS_PASSWORD: "147147"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache kernel ccache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.local/var/pmbootstrap/cache_ccache_x86_64
+            ~/.local/var/pmbootstrap/cache_ccache_aarch64
+          key: dumpling-kernel-ccache-${{ hashFiles('devices/oneplus-dumpling/pmaports/linux-postmarketos-qcom-msm8998/**') }}
+          restore-keys: |
+            dumpling-kernel-ccache-
+
+      - name: Install pmbootstrap
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq git openssl python3 kpartx xz-utils
+          git clone --depth 1 https://gitlab.postmarketos.org/postmarketOS/pmbootstrap.git "$HOME/pmbootstrap"
+          python3 tools/patch_pmbootstrap.py "$HOME/pmbootstrap"
+          mkdir -p "$HOME/.local/bin"
+          ln -s "$HOME/pmbootstrap/pmbootstrap.py" "$HOME/.local/bin/pmbootstrap"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.local/bin:$PATH"
+          sudo modprobe loop || true
+          yes "" | pmbootstrap init || true
+          pmbootstrap config user cheip
+          pmbootstrap config hostname oneplus-dumpling
+          echo "WORK=$(pmbootstrap config work)" >> "$GITHUB_ENV"
+          echo "APORTS=$(pmbootstrap config aports)" >> "$GITHUB_ENV"
+
+      - name: Prepare OnePlus 5T packages
+        run: |
+          sh devices/oneplus-dumpling/build/prepare-aports.sh "$APORTS" "$PWD"
+          printf 'pmos.debug-shell\nloglevel=8\nignore_loglevel\nconsole=tty0\n' >> "$APORTS/device/testing/device-oneplus-dumpling/kernel-cmdline.conf"
+          echo "--- kernel cmdline (debug) ---"; cat "$APORTS/device/testing/device-oneplus-dumpling/kernel-cmdline.conf"
+          pmbootstrap config device oneplus-dumpling || { tail -n 60 "$WORK/log.txt"; exit 1; }
+          pmbootstrap config ui console
+          # The console UI supports both init systems but defaults to systemd,
+          # whose aarch64 package is not in the binary repos pmbootstrap uses:
+          # install then compiles all of systemd under QEMU emulation (hours).
+          # Force OpenRC, which matches the archived dumpling port and our
+          # rc-update based service scripts, and uses prebuilt packages.
+          pmbootstrap config service_manager openrc
+          echo "service_manager=$(pmbootstrap config service_manager)"
+          for pk in linux-postmarketos-qcom-msm8998 soc-qcom-msm8998 firmware-oneplus-msm8998 device-oneplus-dumpling; do
+            pmbootstrap checksum "$pk" || { echo "::error::checksum $pk"; tail -n 80 "$WORK/log.txt"; exit 1; }
+          done
+
+      - name: Build packages
+        run: |
+          for pk in linux-postmarketos-qcom-msm8998 soc-qcom-msm8998 firmware-oneplus-msm8998 device-oneplus-dumpling; do
+            echo "=== Building $pk ==="
+            pmbootstrap build --arch aarch64 "$pk" || { echo "--- first errors in pmbootstrap log ---"; grep -n -E "error:|Error [0-9]|undefined reference|No such file" "$WORK/log.txt" | head -n 120; echo "--- end of pmbootstrap log ---"; tail -n 80 "$WORK/log.txt"; exit 1; }
+          done
+
+      - name: Build console image
+        run: |
+          set -x
+          echo "=== install started $(date -u) ==="
+          df -h
+          du -sh "$WORK"/* 2>/dev/null | sort -h || true
+          timeout -k 10 1800 pmbootstrap -y install --password "$PMOS_PASSWORD" || { echo "=== install failed or timed out $(date -u) ==="; df -h; grep -n -E "error:|Error [0-9]|ERROR|failed" "$WORK/log.txt" | tail -n 60; tail -n 80 "$WORK/log.txt"; exit 1; }
+          echo "=== install done $(date -u) ==="
+          df -h
+          du -sh "$WORK"/* 2>/dev/null | sort -h || true
+          ls -lh "$WORK"/images/ || true
+
+      - name: Export and compress console image
+        run: |
+          set -x
+          echo "=== export started $(date -u) ==="
+          mkdir -p out
+          EXP=$(mktemp -d)
+          timeout -k 10 600 pmbootstrap export "$EXP" || { tail -n 80 "$WORK/log.txt"; exit 1; }
+          ls -lhL "$EXP"
+          cp -L "$EXP/boot.img" out/oneplus-dumpling-debug-boot.img
+          echo "=== xz started $(date -u) ==="
+          timeout -k 10 1800 xz -T0 -1 -c "$(readlink -f "$EXP/oneplus-dumpling.img")" > out/oneplus-dumpling-debug.img.xz
+          echo "=== xz done $(date -u) ==="
+          (cd out && sha256sum oneplus-dumpling-debug-boot.img oneplus-dumpling-debug.img.xz > SHA256SUMS.txt)
+          ls -lh out
+
+      - name: Upload short-lived artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: oneplus-dumpling-debug-baseline
+          path: out/
+          retention-days: 7
+
+      - name: Upload pmbootstrap log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pmbootstrap-log
+          path: ${{ env.WORK }}/log.txt
+          retention-days: 7
