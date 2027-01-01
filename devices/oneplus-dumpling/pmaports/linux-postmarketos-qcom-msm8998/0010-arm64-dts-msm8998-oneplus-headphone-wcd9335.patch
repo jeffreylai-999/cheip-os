@@ -23,25 +23,24 @@ UNTESTED on a phone.
  #include "msm8998.dtsi"
  #include "pm8005.dtsi"
  #include "pm8998.dtsi"
-@@ -150,6 +152,17 @@
+@@ -150,6 +152,16 @@
  		};
  	};
  
-+	clocks {
-+		div1_mclk: divclk1 {
-+			compatible = "gpio-gate-clock";
-+			pinctrl-0 = <&audio_mclk_pin>;
-+			pinctrl-names = "default";
-+			clocks = <&rpmcc RPM_SMD_DIV_CLK1>;
-+			#clock-cells = <0>;
-+			enable-gpios = <&pm8998_gpio 13 GPIO_ACTIVE_HIGH>;
-+		};
++	/* not inside clocks {}: the kernel makes no device for a node in there */
++	div1_mclk: divclk1 {
++		compatible = "gpio-gate-clock";
++		pinctrl-0 = <&audio_mclk_pin>;
++		pinctrl-names = "default";
++		clocks = <&rpmcc RPM_SMD_DIV_CLK1>;
++		#clock-cells = <0>;
++		enable-gpios = <&pm8998_gpio 13 GPIO_ACTIVE_HIGH>;
 +	};
 +
  	blp637: battery {
  		compatible = "simple-battery";
  
-@@ -401,7 +414,19 @@
+@@ -401,7 +413,19 @@
  	};
  };
  
@@ -61,7 +60,7 @@ UNTESTED on a phone.
  	vol_keys_default: vol-keys-state {
  		pins = "gpio5", "gpio6";
  		function = "normal";
-@@ -443,6 +468,20 @@
+@@ -443,6 +467,20 @@
  	status = "okay";
  };
  
@@ -82,7 +81,7 @@ UNTESTED on a phone.
  &qusb2phy {
  	status = "okay";
  
-@@ -767,9 +806,127 @@
+@@ -767,9 +805,127 @@
  	//regulator-max-microvolt = <1100000>;
  };
  
