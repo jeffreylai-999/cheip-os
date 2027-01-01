@@ -3,7 +3,7 @@
 _flavor="postmarketos-qcom-msm8998"
 pkgname=linux-$_flavor
 pkgver=6.1.0
-pkgrel=11
+pkgrel=12
 _commit="b9550ca03daff5fd7664d10a045bd4ab073f81d4"
 pkgdesc="Mainline 6.1 kernel fork for MSM8998 devices"
 arch="aarch64"
@@ -67,7 +67,8 @@ prepare() {
 		--enable CONFIG_USB_CONFIGFS_NCM \
 		--enable CONFIG_IIO_BUFFER \
 		--enable CONFIG_IIO_KFIFO_BUF \
-		--module CONFIG_IIO_QCOM_SMGR
+		--module CONFIG_IIO_QCOM_SMGR \
+		--enable CONFIG_SUSPEND
 	make ARCH="$_carch" olddefconfig
 }
 

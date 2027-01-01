@@ -66,7 +66,7 @@ tools read.
 | Mobile data | Not usable | `ipa` is blacklisted; passes only with uncommitted test patches (see below) |
 | Calls, SMS | Untested | Calls also need sound |
 | Camera | Missing | Patches drafted and compiled, never run on the phone |
-| Deep sleep | Missing | `CONFIG_SUSPEND` is off |
+| Deep sleep | Not tested | `CONFIG_SUSPEND` is on (s2idle "freeze" only); nothing starts a sleep yet |
 | Fingerprint | Missing | No open driver |
 
 ### Modem Data Path
