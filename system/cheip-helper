@@ -766,6 +766,9 @@ case "${1:-}" in
 				touch "$D/wanted"
 				if [ -f "$D/pid" ] && kill -0 "$(cat "$D/pid")" 2>/dev/null; then exit 0; fi
 				Q=$(ls /dev/wwan0qmi* 2>/dev/null | head -1)
+				# no QMI port in /dev on chips whose modem speaks QMI over
+				# QRTR (msm8998, sdm845 and later): node 0 is the modem
+				[ -n "$Q" ] || [ ! -d /sys/module/qrtr ] || Q=qrtr://0
 				[ -n "$Q" ] && command -v qmicli >/dev/null || { echo "no modem or qmicli" >&2; exit 1; }
 				(
 					if timeout 15 qmicli -p -d "$Q" --dms-get-operating-mode 2>/dev/null | grep -q "shutting-down\|offline"; then
