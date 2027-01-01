@@ -12,7 +12,8 @@
     "gpu",
     "wifi",
     "battery",
-    "bluetooth"
+    "bluetooth",
+    "flashlight"
   ],
   "missing": [
     "sensors",
