@@ -49,10 +49,9 @@ downloads it from a public repository while the image is built.
 ## Status
 
 Works: display, touch, GPU (freedreno, FemtoVG), USB network, Wi-Fi, battery
-level, Bluetooth, flashlight.
+level, Bluetooth, flashlight, sensors (automatic screen rotation tested).
 
-Not working or not confirmed: sound, sensors,
-mobile data and calls, camera, sleep.
+Not working or not confirmed: sound, mobile data and calls, camera, sleep.
 
 Known issues:
 
