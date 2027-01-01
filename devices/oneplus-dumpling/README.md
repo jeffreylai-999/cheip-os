@@ -55,7 +55,7 @@ tools read.
 |---|---|---|
 | Display, touch, USB network | Works | |
 | GPU | Works | Fixed at 342 MHz, Single-ring GPU, GPU Always-on Rule |
-| Wi-Fi | Works | Switching it off crashes the modem (patch 0016 compiled, untested); idle pings lose ~10–20% regardless of `power_save` |
+| Wi-Fi | Works | Switching it off no longer crashes the modem (patch 0016, 10 of 10 off/on rounds); idle pings lose ~10–20% regardless of `power_save` |
 | Battery | Works | bq27541 layout |
 | Bluetooth | Works | A headset pairs and connects |
 | Flashlight | Works | |
@@ -127,7 +127,9 @@ None of these patches is in the repository.
 - **The Split Packet Bug (`rx_confused`) was never observed on this phone.**
   Patches 0007 to 0009 are preventive, because other phones with this Wi-Fi
   chip hit it (`failed to extract amsdu: -11`).
-- **Patch 0016 for the Wi-Fi Off Crash is compiled, not tested.**
+- **Patch 0016 stops the Wi-Fi Off Crash.** Tested on r12: 10 rounds of Wi-Fi off
+  and on, reconnect in 5–7 s, no modem crash. `failed to install key ... -110`
+  is still logged at every disconnect and is harmless now.
 - **Changing the kernel can break test modules.** The sensor patch changed
   shared modem symbols, and an older `ipa.ko` was refused. Rebuild, never force.
 
