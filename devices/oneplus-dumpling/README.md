@@ -60,13 +60,13 @@ tools read.
 | Bluetooth | Works | A headset pairs and connects |
 | Flashlight | Works | |
 | Sensors | Works | Automatic rotation tested; the others are only detected |
-| Headphone jack | Not confirmed | The WCD9335 codec starts and the sound card appears; nobody has listened yet |
+| Headphone jack | Partly works | Jack detection and the left channel play (tested with a powered speaker); the right channel is silent: its data never reaches the codec |
 | Speaker | Off on purpose | No working driver for the TFA9891 amplifier, and a wrong setup could damage the speaker |
 | USB-C headphones | Missing | No USB sound driver, no USB host mode |
-| Mobile data | Not usable | `ipa` is blacklisted; passes only with uncommitted test patches (see below) |
+| Mobile data | Not usable | `ipa` is blacklisted. With patches 0017 and 0018 it connects and stays up, but about half the pings are lost |
 | Calls, SMS | Untested | Calls also need sound |
 | Camera | Missing | Patches drafted and compiled, never run on the phone |
-| Deep sleep | In testing | `CONFIG_SUSPEND` is on (s2idle only). Freezer and device suspend pass; after the `platform` step USB (dwc3 gadget) does not come back: `failed to enable ep0out` |
+| Deep sleep | In testing | s2idle only, nothing starts it yet. With patch 0019 a 60 s sleep woken by the RTC alarm passes (display driver left out) |
 | Fingerprint | Missing | No open driver |
 
 ### Modem Data Path
@@ -79,14 +79,17 @@ registers on LTE, and three separate things showed up:
    a scheduling weight of 0. With a weight of 1, sending works.
 2. **The modem crashes soon after the first reply.** The hardware reads address
    `0x38`, most likely because the driver never says where its header table is.
-   With the table set and a zeroed test area at address 0, it no longer
-   crashes. Which of the two helps is not known.
+   With the table set (patch 0018) it no longer crashes; the zeroed test
+   area at address 0 is not needed.
 3. **Pings are lost.** In the run with byte counters, 4 and 12 of 100 were
    lost, all beyond the modem's own count, with a very weak signal (-118 dBm).
-   An earlier run lost 39% and had no counters. Not yet repeated with a good
-   signal.
+   An earlier run lost 39% and had no counters. At the window (-105 dBm,
+   patches 0017 and 0018 only) about half were lost, so a weak signal is not
+   the whole cause.
 
-None of these patches is in the repository.
+Patches 0017 and 0018 are in the kernel; `ipa` stays blacklisted until the
+loss is understood. GPS found a fix in 50 s at the same window, before `ipa`
+was loaded.
 
 ### Camera
 
@@ -102,10 +105,12 @@ None of these patches is in the repository.
 - Patches 0014 (reset the GPU when it wakes) and 0015 (always reset it after a
   hang) are in. GPU sleep passed two 5 minute tests; a one-day trial is running
   on the phone.
-- Whole-phone sleep (s2idle, tested without the GPU driver): the freezer and
-  `devices` steps pass. After `platform` the USB gadget fails (`failed to
-  enable ep0out`) and USB networking is gone until a restart; keep Wi-Fi on
-  while testing. Unbinding `dwc3-qcom` in that state hangs the phone.
+- Whole-phone sleep (s2idle, tested without the GPU driver): the freezer,
+  `devices` and `platform` steps pass, and so does a real 60 s sleep woken by
+  the PMIC RTC alarm. Without patch 0019 the USB power domain goes off in the
+  noirq step, the gadget fails (`failed to enable ep0out`) and USB networking
+  is gone until a restart. Unbinding `dwc3-qcom` in that state hangs the phone.
+  Sleep with the display driver loaded is not tested yet.
 - Some off-screen GPU work hangs the GPU even when it is never suspended (seen
   with a small GLES test program, not with the shell). The reset after the hang
   fails (`gpu hw init failed: -22`): only a restart brings it back.
