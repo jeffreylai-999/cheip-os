@@ -3,7 +3,7 @@
 _flavor="postmarketos-qcom-msm8998"
 pkgname=linux-$_flavor
 pkgver=6.1.0
-pkgrel=2
+pkgrel=1
 _commit="b9550ca03daff5fd7664d10a045bd4ab073f81d4"
 pkgdesc="Mainline 6.1 kernel fork for MSM8998 devices"
 arch="aarch64"
@@ -50,8 +50,7 @@ prepare() {
 		--enable CONFIG_NVMEM_QCOM_QFPROM \
 		--enable CONFIG_RD_ZSTD \
 		--enable CONFIG_USB_CONFIGFS_ACM \
-		--enable CONFIG_USB_CONFIGFS_NCM \
-		--module CONFIG_QRTR_GLINK
+		--enable CONFIG_USB_CONFIGFS_NCM
 	make ARCH="$_carch" olddefconfig
 }
 
