@@ -66,7 +66,7 @@ tools read.
 | Mobile data | Not usable | `ipa` is blacklisted; passes only with uncommitted test patches (see below) |
 | Calls, SMS | Untested | Calls also need sound |
 | Camera | Missing | Patches drafted and compiled, never run on the phone |
-| Deep sleep | Not tested | `CONFIG_SUSPEND` is on (s2idle "freeze" only); nothing starts a sleep yet |
+| Deep sleep | In testing | `CONFIG_SUSPEND` is on (s2idle only). Freezer and device suspend pass; after the `platform` step USB (dwc3 gadget) does not come back: `failed to enable ep0out` |
 | Fingerprint | Missing | No open driver |
 
 ### Modem Data Path
@@ -101,7 +101,11 @@ None of these patches is in the repository.
 - Turning on `CONFIG_SUSPEND` needs the kernel and all modules from one build.
 - Patches 0014 (reset the GPU when it wakes) and 0015 (always reset it after a
   hang) are in. GPU sleep passed two 5 minute tests; a one-day trial is running
-  on the phone. Sleep of the whole phone is untested.
+  on the phone.
+- Whole-phone sleep (s2idle, tested without the GPU driver): the freezer and
+  `devices` steps pass. After `platform` the USB gadget fails (`failed to
+  enable ep0out`) and USB networking is gone until a restart; keep Wi-Fi on
+  while testing. Unbinding `dwc3-qcom` in that state hangs the phone.
 - Some off-screen GPU work hangs the GPU even when it is never suspended (seen
   with a small GLES test program, not with the shell). The reset after the hang
   fails (`gpu hw init failed: -22`): only a restart brings it back.
