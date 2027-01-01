@@ -61,6 +61,13 @@ Known issues:
 - The CPU runs without frequency scaling, so the fast cores are slow.
 - The speaker is off on purpose: its amplifier (TFA9891) has no working
   driver here, and a wrong setup could damage the speaker.
+- Modem: `ipa` is blacklisted on the kernel command line, so there is no
+  mobile network after a normal start. With `ipa` loaded by hand a few
+  minutes after boot, the SIM is read, the phone registers on LTE and gets an
+  IP address, but no data passes: packets stay stuck in the IPA hardware.
+  Taking `rmnet_ipa0` down after a data attempt then hangs the driver, and
+  the phone no longer restarts by itself (hold Power to force it). Do not
+  load `ipa` in normal use. Calls and SMS are untested.
 - The fingerprint reader has no open driver.
 
 ## Building
