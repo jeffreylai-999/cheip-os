@@ -1,0 +1,5 @@
+#!/bin/sh
+# cheip-firmware is for the Lumia: it stops the "adsp" remoteproc until its
+# Wi-Fi core is up. On Qualcomm Android phones that freezes the device.
+rc-update del cheip-firmware default >/dev/null 2>&1
+exit 0
