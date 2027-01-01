@@ -1,21 +1,25 @@
 # Maintainer: jeffreylai-999 <jeffreylai-999@users.noreply.github.com>
 pkgname=cheip-device-oneplus-dumpling
 pkgver=0.1.0
-pkgrel=1
+pkgrel=2
 pkgdesc="Cheip OS on the OnePlus 5T: screen backend, permissions, service tweaks"
 url="https://github.com/cheipstudio-cmyk/cheip-os"
 arch="noarch"
 license="GPL-3.0-or-later"
 # openrc first: otherwise rc-update is not there yet when post-install runs
-depends="cheip-shell postmarketos-ui-cheip openrc networkmanager-openrc"
+depends="cheip-shell postmarketos-ui-cheip openrc networkmanager-openrc bluez-openrc bluez-alsa-openrc"
 install="$pkgname.post-install $pkgname.post-upgrade"
-source="shell.env cheip-shell.confd 91-cheip-dumpling.rules"
+source="shell.env cheip-shell.confd 91-cheip-dumpling.rules
+	90-bootmac-bluetooth.rules dumpling-bootmac-bt"
 options="!check"
 
 package() {
 	install -Dm644 "$srcdir"/shell.env "$pkgdir"/var/lib/cheip/shell.env
 	install -Dm644 "$srcdir"/cheip-shell.confd "$pkgdir"/etc/conf.d/cheip-shell
 	install -Dm644 "$srcdir"/91-cheip-dumpling.rules "$pkgdir"/usr/lib/udev/rules.d/91-cheip-dumpling.rules
+	# /etc wins over the file of the same name that bootmac installs in /usr/lib
+	install -Dm644 "$srcdir"/90-bootmac-bluetooth.rules "$pkgdir"/etc/udev/rules.d/90-bootmac-bluetooth.rules
+	install -Dm755 "$srcdir"/dumpling-bootmac-bt "$pkgdir"/usr/libexec/cheip/dumpling-bootmac-bt
 }
 
 sha512sums="SKIP"
