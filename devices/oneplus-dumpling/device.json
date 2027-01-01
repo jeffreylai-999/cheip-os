@@ -10,10 +10,10 @@
     "touch",
     "usb",
     "gpu",
-    "wifi"
+    "wifi",
+    "battery"
   ],
   "missing": [
-    "battery",
     "sensors",
     "bluetooth",
     "audio",
