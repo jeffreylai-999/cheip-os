@@ -3,7 +3,7 @@
 _flavor="postmarketos-qcom-msm8998"
 pkgname=linux-$_flavor
 pkgver=6.1.0
-pkgrel=14
+pkgrel=98
 _commit="b9550ca03daff5fd7664d10a045bd4ab073f81d4"
 pkgdesc="Mainline 6.1 kernel fork for MSM8998 devices"
 arch="aarch64"
@@ -52,6 +52,8 @@ source="
 	0021-ASoC-codecs-wcd9335-reject-too-many-slots-in-set_cha.patch
 	0022-ASoC-codecs-wcd9335-detect-a-headphone-plugged-in-at.patch
 	0023-drm-panel-s6e3fc1-switch-the-panel-off-while-the-DSI.patch
+	0024-usb-dwc3-let-a-dual-role-port-without-extcon-be-swit.patch
+	0025-arm64-dts-qcom-msm8998-oneplus-let-the-USB-role-be-s.patch
 "
 builddir="$srcdir/linux-$_commit"
 
@@ -75,6 +77,9 @@ prepare() {
 		--enable CONFIG_IIO_BUFFER \
 		--enable CONFIG_IIO_KFIFO_BUF \
 		--module CONFIG_IIO_QCOM_SMGR \
+		--enable CONFIG_USB_XHCI_HCD \
+		--enable CONFIG_USB_XHCI_PLATFORM \
+		--module CONFIG_SND_USB_AUDIO \
 		--enable CONFIG_SUSPEND
 	make ARCH="$_carch" olddefconfig
 }

@@ -1,0 +1,51 @@
+From 1ab939f792e49eb5df3ce121f22870c8d17de946 Mon Sep 17 00:00:00 2001
+From: jeffreylai-999 <jeffreylai-999@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 23:12:36 +0800
+Subject: [PATCH] arm64: dts: qcom: msm8998-oneplus: let the USB role be
+ switched by hand
+
+Stage A of USB-C accessories (digital earphones through a powered hub).
+The port still boots as a gadget, so USB networking works as before.
+Host mode is entered only by writing "host" to
+/sys/class/usb_role/a800000.usb-role-switch/role, and left by writing
+"device".
+
+The phone does not supply 5 V with this change: an accessory needs a
+hub with its own charger. The charger driver keeps the port a Type-C
+sink, so the hub's VBUS only charges the phone.
+
+Needs "usb: dwc3: let a dual-role port without extcon be switched by
+hand", or the gadget no longer connects.
+
+UNTESTED on a phone.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/arm64/boot/dts/qcom/msm8998-oneplus-common.dtsi | 11 +++++++++--
+ 1 file changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/msm8998-oneplus-common.dtsi b/arch/arm64/boot/dts/qcom/msm8998-oneplus-common.dtsi
+index 75feccd6c..2ad85d128 100644
+--- a/arch/arm64/boot/dts/qcom/msm8998-oneplus-common.dtsi
++++ b/arch/arm64/boot/dts/qcom/msm8998-oneplus-common.dtsi
+@@ -1018,8 +1018,15 @@ &usb3_dwc3 {
+ 	/* Fastest mode for USB 2 */
+ 	maximum-speed = "high-speed";
+ 
+-	/* Force to peripheral until we can switch modes */
+-	dr_mode = "peripheral";
++	/*
++	 * Gadget at boot, as before. Nothing reports the Type-C role yet, so
++	 * host mode is only entered by hand through
++	 * /sys/class/usb_role/a800000.usb-role-switch/role. The phone does
++	 * not supply 5 V: accessories need a hub with its own power.
++	 */
++	dr_mode = "otg";
++	usb-role-switch;
++	role-switch-default-mode = "peripheral";
+ };
+ 
+ &wifi {
+-- 
+2.53.0
+
