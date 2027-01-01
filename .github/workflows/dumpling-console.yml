@@ -4,14 +4,9 @@
 # Remove this workflow before opening an upstream PR to cheipstudio-cmyk/cheip-os.
 name: OnePlus 5T Console Baseline
 
+# By hand only: the daily work needs the Cheip OS image, not this one
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - port/oneplus-dumpling
-    paths:
-      - "devices/oneplus-dumpling/**"
-      - ".github/workflows/dumpling-console.yml"
 
 permissions:
   contents: read

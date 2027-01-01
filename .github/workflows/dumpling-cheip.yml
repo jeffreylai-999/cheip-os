@@ -13,6 +13,7 @@ on:
     paths:
       - "devices/oneplus-dumpling/pkg/**"
       - "devices/oneplus-dumpling/pmaports/**"
+      - "devices/oneplus-dumpling/build/**"
       - ".github/workflows/dumpling-cheip.yml"
 
 permissions:
@@ -30,21 +31,39 @@ jobs:
       CHEIP_FEATURES: device-skia
     steps:
       - uses: actions/checkout@v4
+      # The finished binary, reused while nothing it is built from changes.
+      # apps/ counts: shell/src and shell/ui include files from there. The
+      # week is in the key because the binary links against Alpine edge
+      # libraries, which move: at most one rebuild a week for that.
+      # No restore-keys: a near match would be the wrong binary.
+      - name: Week
+        run: echo "WEEK=$(date -u +%G-%V)" >> "$GITHUB_ENV"
+      - name: Finished shell from the cache
+        id: shell-bin
+        uses: actions/cache@v4
+        with:
+          path: cheip-shell-aarch64
+          key: dumpling-shell-bin-v1-${{ env.CHEIP_ARCH }}-${{ env.CHEIP_FEATURES }}-${{ env.WEEK }}-${{ hashFiles('shell/**', 'apps/**', 'translations/**', 'RELEASE', 'scripts/cross-*.sh') }}
       - name: Version
+        if: steps.shell-bin.outputs.cache-hit != 'true'
         run: |
           VER="$(tr -d ' \n' < RELEASE)"
           sed -i "0,/^version = .*/s//version = \"$VER\"/" shell/Cargo.toml
       - name: Alpine edge sysroot
+        if: steps.shell-bin.outputs.cache-hit != 'true'
         run: sh scripts/cross-sysroot.sh "$PWD/sysroot"
       - uses: dtolnay/rust-toolchain@stable
+        if: steps.shell-bin.outputs.cache-hit != 'true'
         with:
           targets: aarch64-unknown-linux-musl
       - uses: Swatinem/rust-cache@v2
+        if: steps.shell-bin.outputs.cache-hit != 'true'
         with:
           prefix-key: v2-u2404
           workspaces: shell
           shared-key: aarch64-skia
       - name: Build cheip-shell (aarch64)
+        if: steps.shell-bin.outputs.cache-hit != 'true'
         run: sh scripts/cross-shell.sh sysroot "cheip-shell-aarch64" strip
       - uses: actions/upload-artifact@v4
         with:
@@ -52,8 +71,85 @@ jobs:
           path: cheip-shell-aarch64
           retention-days: 3
 
+  # The kernel package, in parallel with the shell and reused while its folder
+  # (APKBUILD, config, patches) stays the same.
+  kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      # No restore-keys: a near match would be an old kernel
+      - name: Finished kernel from the cache
+        id: kernel-apk
+        uses: actions/cache@v4
+        with:
+          path: kernel-apk
+          key: dumpling-kernel-apk-v1-${{ hashFiles('devices/oneplus-dumpling/pmaports/linux-postmarketos-qcom-msm8998/**') }}
+      - name: Install pmbootstrap
+        if: steps.kernel-apk.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq git openssl python3 kpartx xz-utils
+          git clone --depth 1 https://gitlab.postmarketos.org/postmarketOS/pmbootstrap.git "$HOME/pmbootstrap"
+          python3 tools/patch_pmbootstrap.py "$HOME/pmbootstrap"
+          mkdir -p "$HOME/.local/bin"
+          ln -s "$HOME/pmbootstrap/pmbootstrap.py" "$HOME/.local/bin/pmbootstrap"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.local/bin:$PATH"
+          sudo modprobe loop || true
+          yes "" | pmbootstrap init || true
+          pmbootstrap config user cheip
+          pmbootstrap config hostname cheip-os
+          echo "WORK=$(pmbootstrap config work)" >> "$GITHUB_ENV"
+          echo "APORTS=$(pmbootstrap config aports)" >> "$GITHUB_ENV"
+      # For a kernel that did change: the unchanged files come from ccache. Here
+      # a near match is fine, ccache checks every file itself.
+      - name: Kernel ccache
+        if: steps.kernel-apk.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.WORK }}/cache_ccache_x86_64
+          key: dumpling-kernel-ccache-v1-${{ hashFiles('devices/oneplus-dumpling/pmaports/linux-postmarketos-qcom-msm8998/**') }}
+          restore-keys: dumpling-kernel-ccache-v1-
+      # Restored files belong to the runner. The build user (12345) must own
+      # them, or ccache fails and the kernel stops at "unknown assembler invoked"
+      - name: ccache ownership
+        if: steps.kernel-apk.outputs.cache-hit != 'true'
+        run: |
+          if [ -d "$WORK/cache_ccache_x86_64" ]; then sudo chown -R 12345:12345 "$WORK/cache_ccache_x86_64"; fi
+      # Its own key name: the image job signs with another throwaway key, and
+      # apk looks keys up by file name. Only the public half is kept.
+      - name: Throwaway signing key for the kernel
+        if: steps.kernel-apk.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$WORK/config_abuild" "$WORK/config_apk_keys" kernel-apk
+          openssl genrsa -out "$WORK/config_abuild/dumpling-kernel.rsa" 2048
+          openssl rsa -in "$WORK/config_abuild/dumpling-kernel.rsa" -pubout -out kernel-apk/dumpling-kernel.rsa.pub
+          cp kernel-apk/dumpling-kernel.rsa.pub "$WORK/config_abuild/"
+          cp kernel-apk/dumpling-kernel.rsa.pub "$WORK/config_apk_keys/"
+          echo 'PACKAGER_PRIVKEY="/home/pmos/.abuild/dumpling-kernel.rsa"' > "$WORK/config_abuild/abuild.conf"
+          chmod 600 "$WORK/config_abuild/dumpling-kernel.rsa"
+          sudo chown -R 12345:12345 "$WORK/config_abuild"
+      - name: Build the kernel package
+        if: steps.kernel-apk.outputs.cache-hit != 'true'
+        run: |
+          pk=linux-postmarketos-qcom-msm8998
+          sh devices/oneplus-dumpling/build/prepare-aports.sh "$APORTS" "$PWD"
+          pmbootstrap config device oneplus-dumpling
+          pmbootstrap checksum "$pk" || { echo "::error::checksum $pk"; tail -n 80 "$WORK/log.txt"; exit 1; }
+          pmbootstrap build --arch aarch64 "$pk" || { grep -n -E "error:|Error [0-9]|ERROR" "$WORK/log.txt" | tail -n 80; tail -n 80 "$WORK/log.txt"; exit 1; }
+          cp "$WORK"/packages/edge/aarch64/"$pk"-[0-9]*.apk kernel-apk/
+          # readable for the step that saves the cache
+          sudo chmod -R a+rX "$WORK/cache_ccache_x86_64"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dumpling-kernel-apk
+          path: kernel-apk/
+          if-no-files-found: error
+          retention-days: 3
+
   image:
-    needs: [shell]
+    needs: [shell, kernel]
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     steps:
@@ -62,6 +158,10 @@ jobs:
         with:
           name: dumpling-cheip-shell-aarch64
           path: prebuilt/
+      - uses: actions/download-artifact@v4
+        with:
+          name: dumpling-kernel-apk
+          path: ${{ runner.temp }}/kernel-apk
       - name: Prepare source tarball with prebuilt shell
         run: |
           VER="$(tr -d ' \n' < RELEASE)"
@@ -108,12 +208,20 @@ jobs:
           pmbootstrap config device oneplus-dumpling || { tail -n 60 "$WORK/log.txt"; exit 1; }
           pmbootstrap config ui cheip
           pmbootstrap config service_manager openrc
-          for pk in pd-mapper linux-postmarketos-qcom-msm8998 soc-qcom-msm8998 firmware-oneplus-msm8998 device-oneplus-dumpling cheip-shell postmarketos-ui-cheip cheip-device-oneplus-dumpling; do
+          for pk in pd-mapper soc-qcom-msm8998 firmware-oneplus-msm8998 device-oneplus-dumpling cheip-shell postmarketos-ui-cheip cheip-device-oneplus-dumpling; do
             pmbootstrap checksum "$pk" || { echo "::error::checksum $pk"; tail -n 80 "$WORK/log.txt"; exit 1; }
           done
+      - name: Add the finished kernel package
+        run: |
+          D="$WORK/packages/edge/aarch64"
+          sudo cp "$RUNNER_TEMP/kernel-apk/dumpling-kernel.rsa.pub" "$WORK/config_apk_keys/"
+          sudo mkdir -p "$D"
+          sudo cp "$RUNNER_TEMP"/kernel-apk/*.apk "$D/"
+          sudo chown -R 12345:12345 "$WORK/packages"
+          pmbootstrap index || { tail -n 80 "$WORK/log.txt"; exit 1; }
       - name: Build packages
         run: |
-          for pk in pd-mapper linux-postmarketos-qcom-msm8998 soc-qcom-msm8998 firmware-oneplus-msm8998 device-oneplus-dumpling cheip-shell postmarketos-ui-cheip cheip-device-oneplus-dumpling; do
+          for pk in pd-mapper soc-qcom-msm8998 firmware-oneplus-msm8998 device-oneplus-dumpling cheip-shell postmarketos-ui-cheip cheip-device-oneplus-dumpling; do
             echo "=== Building $pk ==="
             pmbootstrap build --arch aarch64 "$pk" || { grep -n -E "error:|Error [0-9]|ERROR" "$WORK/log.txt" | tail -n 80; tail -n 80 "$WORK/log.txt"; exit 1; }
           done
