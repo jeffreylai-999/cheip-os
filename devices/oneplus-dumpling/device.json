@@ -5,11 +5,12 @@
   "pmos_device": "oneplus-dumpling",
   "status": "port",
   "maintainer": "jeffreylai-999",
-  "works": [],
-  "missing": [
+  "works": [
     "display",
+    "usb"
+  ],
+  "missing": [
     "touch",
-    "usb",
     "battery",
     "wifi",
     "gpu",
