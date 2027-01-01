@@ -54,13 +54,13 @@ jobs:
           # rc-update based service scripts, and uses prebuilt packages.
           pmbootstrap config service_manager openrc
           echo "service_manager=$(pmbootstrap config service_manager)"
-          for pk in linux-postmarketos-qcom-msm8998 soc-qcom-msm8998 firmware-oneplus-msm8998 device-oneplus-dumpling; do
+          for pk in pd-mapper linux-postmarketos-qcom-msm8998 soc-qcom-msm8998 firmware-oneplus-msm8998 device-oneplus-dumpling; do
             pmbootstrap checksum "$pk" || { echo "::error::checksum $pk"; tail -n 80 "$WORK/log.txt"; exit 1; }
           done
 
       - name: Build packages
         run: |
-          for pk in linux-postmarketos-qcom-msm8998 soc-qcom-msm8998 firmware-oneplus-msm8998 device-oneplus-dumpling; do
+          for pk in pd-mapper linux-postmarketos-qcom-msm8998 soc-qcom-msm8998 firmware-oneplus-msm8998 device-oneplus-dumpling; do
             echo "=== Building $pk ==="
             pmbootstrap build --arch aarch64 "$pk" || { echo "--- first errors in pmbootstrap log ---"; grep -n -E "error:|Error [0-9]|undefined reference|No such file" "$WORK/log.txt" | head -n 120; echo "--- end of pmbootstrap log ---"; tail -n 80 "$WORK/log.txt"; exit 1; }
           done

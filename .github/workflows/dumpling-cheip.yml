@@ -108,12 +108,12 @@ jobs:
           pmbootstrap config device oneplus-dumpling || { tail -n 60 "$WORK/log.txt"; exit 1; }
           pmbootstrap config ui cheip
           pmbootstrap config service_manager openrc
-          for pk in linux-postmarketos-qcom-msm8998 soc-qcom-msm8998 firmware-oneplus-msm8998 device-oneplus-dumpling cheip-shell postmarketos-ui-cheip cheip-device-oneplus-dumpling; do
+          for pk in pd-mapper linux-postmarketos-qcom-msm8998 soc-qcom-msm8998 firmware-oneplus-msm8998 device-oneplus-dumpling cheip-shell postmarketos-ui-cheip cheip-device-oneplus-dumpling; do
             pmbootstrap checksum "$pk" || { echo "::error::checksum $pk"; tail -n 80 "$WORK/log.txt"; exit 1; }
           done
       - name: Build packages
         run: |
-          for pk in linux-postmarketos-qcom-msm8998 soc-qcom-msm8998 firmware-oneplus-msm8998 device-oneplus-dumpling cheip-shell postmarketos-ui-cheip cheip-device-oneplus-dumpling; do
+          for pk in pd-mapper linux-postmarketos-qcom-msm8998 soc-qcom-msm8998 firmware-oneplus-msm8998 device-oneplus-dumpling cheip-shell postmarketos-ui-cheip cheip-device-oneplus-dumpling; do
             echo "=== Building $pk ==="
             pmbootstrap build --arch aarch64 "$pk" || { grep -n -E "error:|Error [0-9]|ERROR" "$WORK/log.txt" | tail -n 80; tail -n 80 "$WORK/log.txt"; exit 1; }
           done
