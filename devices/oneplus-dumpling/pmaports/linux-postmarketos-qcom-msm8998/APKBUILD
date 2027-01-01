@@ -3,7 +3,7 @@
 _flavor="postmarketos-qcom-msm8998"
 pkgname=linux-$_flavor
 pkgver=6.1.0
-pkgrel=10
+pkgrel=11
 _commit="b9550ca03daff5fd7664d10a045bd4ab073f81d4"
 pkgdesc="Mainline 6.1 kernel fork for MSM8998 devices"
 arch="aarch64"
@@ -44,6 +44,7 @@ source="
 	0013-iio-qrtr-bus-and-qcom-smgr.patch
 	0014-drm-msm-a5xx-reset-the-GPU-when-resuming-it.patch
 	0015-drm-msm-always-recover-the-gpu.patch
+	0016-wifi-ath10k-no-txbf-write-on-disconnect.patch
 "
 builddir="$srcdir/linux-$_commit"
 
