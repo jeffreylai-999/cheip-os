@@ -11,11 +11,11 @@
     "usb",
     "gpu",
     "wifi",
-    "battery"
+    "battery",
+    "bluetooth"
   ],
   "missing": [
     "sensors",
-    "bluetooth",
     "audio",
     "modem",
     "camera",
