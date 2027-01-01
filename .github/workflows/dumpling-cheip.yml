@@ -1,3 +1,4 @@
+# re-trigger marker: fork Actions was disabled, now re-enabled
 # Temporary fork workflow: builds the full Cheip OS graphical image for
 # OnePlus 5T (oneplus-dumpling) and uploads boot.img + system .img.xz as
 # short-lived Actions artifacts (no public Release).
