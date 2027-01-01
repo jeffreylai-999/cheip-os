@@ -208,7 +208,7 @@ jobs:
           pmbootstrap config device oneplus-dumpling || { tail -n 60 "$WORK/log.txt"; exit 1; }
           pmbootstrap config ui cheip
           pmbootstrap config service_manager openrc
-          for pk in pd-mapper soc-qcom-msm8998 firmware-oneplus-msm8998 device-oneplus-dumpling cheip-shell postmarketos-ui-cheip cheip-device-oneplus-dumpling; do
+          for pk in pd-mapper sns-reg soc-qcom-msm8998 firmware-oneplus-msm8998 device-oneplus-dumpling cheip-shell postmarketos-ui-cheip cheip-device-oneplus-dumpling; do
             pmbootstrap checksum "$pk" || { echo "::error::checksum $pk"; tail -n 80 "$WORK/log.txt"; exit 1; }
           done
       - name: Add the finished kernel package
@@ -221,7 +221,7 @@ jobs:
           pmbootstrap index || { tail -n 80 "$WORK/log.txt"; exit 1; }
       - name: Build packages
         run: |
-          for pk in pd-mapper soc-qcom-msm8998 firmware-oneplus-msm8998 device-oneplus-dumpling cheip-shell postmarketos-ui-cheip cheip-device-oneplus-dumpling; do
+          for pk in pd-mapper sns-reg soc-qcom-msm8998 firmware-oneplus-msm8998 device-oneplus-dumpling cheip-shell postmarketos-ui-cheip cheip-device-oneplus-dumpling; do
             echo "=== Building $pk ==="
             pmbootstrap build --arch aarch64 "$pk" || { grep -n -E "error:|Error [0-9]|ERROR" "$WORK/log.txt" | tail -n 80; tail -n 80 "$WORK/log.txt"; exit 1; }
           done
@@ -230,6 +230,7 @@ jobs:
         run: |
           mkdir -p device-apk
           cp "$WORK"/packages/edge/aarch64/cheip-device-oneplus-dumpling-[0-9]*.apk device-apk/
+          cp "$WORK"/packages/edge/aarch64/sns-reg-*.apk device-apk/
       - uses: actions/upload-artifact@v4
         with:
           name: dumpling-device-apk
