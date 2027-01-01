@@ -3,7 +3,7 @@
 _flavor="postmarketos-qcom-msm8998"
 pkgname=linux-$_flavor
 pkgver=6.1.0
-pkgrel=90
+pkgrel=92
 _commit="b9550ca03daff5fd7664d10a045bd4ab073f81d4"
 pkgdesc="Mainline 6.1 kernel fork for MSM8998 devices"
 arch="aarch64"
@@ -46,6 +46,7 @@ source="
 	0015-drm-msm-always-recover-the-gpu.patch
 	0016-wifi-ath10k-no-txbf-write-on-disconnect.patch
 	0017-clk-qcom-mmcc-msm8998-add-the-missing-mnd_width-to-t.patch
+	0018-clk-qcom-gcc-msm8998-use-retention-for-usb-gdsc.patch
 	T1-TEST-ONLY-arm64-dts-dumpling-program-MCLK1-to-24-MHz.patch
 "
 builddir="$srcdir/linux-$_commit"
