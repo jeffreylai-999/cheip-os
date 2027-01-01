@@ -7,13 +7,13 @@
   "maintainer": "jeffreylai-999",
   "works": [
     "display",
-    "usb"
+    "touch",
+    "usb",
+    "gpu"
   ],
   "missing": [
-    "touch",
     "battery",
     "wifi",
-    "gpu",
     "sensors",
     "bluetooth",
     "audio",
