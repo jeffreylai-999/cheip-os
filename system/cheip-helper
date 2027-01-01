@@ -780,6 +780,15 @@ case "${1:-}" in
 						timeout 15 qmicli -p -d "$Q" --dms-set-operating-mode=online >/dev/null 2>&1
 						sleep 2
 					fi
+					# over QRTR the proxy forgets a client as soon as no
+					# qmicli is connected: one that stays open keeps the
+					# CID alive between loc-start and loc-follow-nmea
+					if [ "$Q" = qrtr://0 ]; then
+						qmicli -p -d "$Q" --loc-follow-nmea >/dev/null 2>&1 &
+						HOLD=$!
+						trap 'kill $HOLD 2>/dev/null' EXIT
+						sleep 2
+					fi
 					CID=$(timeout 15 qmicli -p -d "$Q" --loc-start --client-no-release-cid 2>/dev/null | sed -n "s/.*CID: .\([0-9]*\).*/\1/p" | head -1)
 					[ -n "$CID" ] || exit 1
 					echo "$CID" > "$D/cid"
