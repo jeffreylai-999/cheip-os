@@ -3,7 +3,7 @@
 _flavor="postmarketos-qcom-msm8998"
 pkgname=linux-$_flavor
 pkgver=6.1.0
-pkgrel=5
+pkgrel=6
 _commit="b9550ca03daff5fd7664d10a045bd4ab073f81d4"
 pkgdesc="Mainline 6.1 kernel fork for MSM8998 devices"
 arch="aarch64"
@@ -35,6 +35,9 @@ source="
 	0004-arm64-dts-msm8998-oneplus-cpu-capacity-without-cpufreq.patch
 	0005-arm64-dts-msm8998-oneplus-gpu-fixed-342mhz.patch
 	0006-leds-flash-pmi8998-torch.patch
+	0007-wifi-ath10k-fix-skb-leak-on-incomplete-msdu.patch
+	0008-wifi-ath10k-trigger-hardware-recovery-upon-rx-failures.patch
+	0009-wifi-ath10k-make-in-order-rx-amsdu-buffers-persistent.patch
 "
 builddir="$srcdir/linux-$_commit"
 
