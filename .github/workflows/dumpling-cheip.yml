@@ -225,6 +225,16 @@ jobs:
             echo "=== Building $pk ==="
             pmbootstrap build --arch aarch64 "$pk" || { grep -n -E "error:|Error [0-9]|ERROR" "$WORK/log.txt" | tail -n 80; tail -n 80 "$WORK/log.txt"; exit 1; }
           done
+      # To update a phone in place, without writing the whole image
+      - name: Collect the device package
+        run: |
+          mkdir -p device-apk
+          cp "$WORK"/packages/edge/aarch64/cheip-device-oneplus-dumpling-[0-9]*.apk device-apk/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dumpling-device-apk
+          path: device-apk/
+          retention-days: 3
       - name: Build and export Cheip OS image
         run: |
           timeout -k 10 1800 pmbootstrap -y install --password "$PMOS_PASSWORD" --add cheip-device-oneplus-dumpling || { tail -n 120 "$WORK/log.txt"; exit 1; }
