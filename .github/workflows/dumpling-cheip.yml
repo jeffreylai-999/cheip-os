@@ -102,6 +102,21 @@ jobs:
           pmbootstrap config hostname cheip-os
           echo "WORK=$(pmbootstrap config work)" >> "$GITHUB_ENV"
           echo "APORTS=$(pmbootstrap config aports)" >> "$GITHUB_ENV"
+      # For a kernel that did change: the unchanged files come from ccache. Here
+      # a near match is fine, ccache checks every file itself.
+      - name: Kernel ccache
+        if: steps.kernel-apk.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.WORK }}/cache_ccache_x86_64
+          key: dumpling-kernel-ccache-v1-${{ hashFiles('devices/oneplus-dumpling/pmaports/linux-postmarketos-qcom-msm8998/**') }}
+          restore-keys: dumpling-kernel-ccache-v1-
+      # Restored files belong to the runner. The build user (12345) must own
+      # them, or ccache fails and the kernel stops at "unknown assembler invoked"
+      - name: ccache ownership
+        if: steps.kernel-apk.outputs.cache-hit != 'true'
+        run: |
+          if [ -d "$WORK/cache_ccache_x86_64" ]; then sudo chown -R 12345:12345 "$WORK/cache_ccache_x86_64"; fi
       # Its own key name: the image job signs with another throwaway key, and
       # apk looks keys up by file name. Only the public half is kept.
       - name: Throwaway signing key for the kernel
@@ -124,6 +139,8 @@ jobs:
           pmbootstrap checksum "$pk" || { echo "::error::checksum $pk"; tail -n 80 "$WORK/log.txt"; exit 1; }
           pmbootstrap build --arch aarch64 "$pk" || { grep -n -E "error:|Error [0-9]|ERROR" "$WORK/log.txt" | tail -n 80; tail -n 80 "$WORK/log.txt"; exit 1; }
           cp "$WORK"/packages/edge/aarch64/"$pk"-[0-9]*.apk kernel-apk/
+          # readable for the step that saves the cache
+          sudo chmod -R a+rX "$WORK/cache_ccache_x86_64"
       - uses: actions/upload-artifact@v4
         with:
           name: dumpling-kernel-apk
