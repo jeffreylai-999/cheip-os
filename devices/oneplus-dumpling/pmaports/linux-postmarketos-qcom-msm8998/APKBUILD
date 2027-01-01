@@ -3,7 +3,7 @@
 _flavor="postmarketos-qcom-msm8998"
 pkgname=linux-$_flavor
 pkgver=6.1.0
-pkgrel=4
+pkgrel=5
 _commit="b9550ca03daff5fd7664d10a045bd4ab073f81d4"
 pkgdesc="Mainline 6.1 kernel fork for MSM8998 devices"
 arch="aarch64"
@@ -34,6 +34,7 @@ source="
 	0003-arm64-dts-msm8998-oneplus-dumpling-use-bq27541-gauge.patch
 	0004-arm64-dts-msm8998-oneplus-cpu-capacity-without-cpufreq.patch
 	0005-arm64-dts-msm8998-oneplus-gpu-fixed-342mhz.patch
+	0006-leds-flash-pmi8998-torch.patch
 "
 builddir="$srcdir/linux-$_commit"
 
