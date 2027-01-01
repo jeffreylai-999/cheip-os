@@ -3,7 +3,7 @@
 _flavor="postmarketos-qcom-msm8998"
 pkgname=linux-$_flavor
 pkgver=6.1.0
-pkgrel=0
+pkgrel=1
 _commit="b9550ca03daff5fd7664d10a045bd4ab073f81d4"
 pkgdesc="Mainline 6.1 kernel fork for MSM8998 devices"
 arch="aarch64"
@@ -30,6 +30,7 @@ source="
 	https://gitlab.com/msm8998-mainline/linux/-/archive/$_commit/linux-$_commit.tar.gz
 	$_config
 	0001-pinctrl-aw9523-fix-remove-signature.patch
+	0002-drm-msm-a5xx-use-single-ring.patch
 "
 builddir="$srcdir/linux-$_commit"
 
