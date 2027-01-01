@@ -60,7 +60,7 @@ tools read.
 | Bluetooth | Works | A headset pairs and connects |
 | Flashlight | Works | |
 | Sensors | Works | Automatic rotation tested; the others are only detected |
-| Headphone jack | Partly works | Jack detection and the left channel play (tested with a powered speaker); the right channel is silent: its data never reaches the codec |
+| Headphone jack | Works | Left and right heard through a powered speaker. A plug already in at boot is not detected; one earlier session had a silent right channel, cause not found |
 | Speaker | Off on purpose | No working driver for the TFA9891 amplifier, and a wrong setup could damage the speaker |
 | USB-C headphones | Missing | No USB sound driver, no USB host mode |
 | Mobile data | Not usable | `ipa` is blacklisted. With patches 0017 and 0018 it connects and stays up, but about half the pings are lost |
