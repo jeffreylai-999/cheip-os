@@ -60,7 +60,7 @@ tools read.
 | Bluetooth | Works | A headset pairs and connects |
 | Flashlight | Works | |
 | Sensors | Works | Automatic rotation tested; the others are only detected |
-| Headphone jack | Works | Left and right heard through a powered speaker. A plug already in at boot is not detected; one earlier session had a silent right channel, cause not found |
+| Headphone jack | Works | Left and right heard through a powered speaker. Plugging in and out is followed, and a plug already in at boot is detected (patch 0022). One earlier session had a silent right channel, likely a loose plug |
 | Speaker | Off on purpose | No working driver for the TFA9891 amplifier, and a wrong setup could damage the speaker |
 | USB-C headphones | Missing | No USB sound driver, no USB host mode |
 | Mobile data | Not usable | `ipa` is blacklisted. With patches 0017 and 0018 it connects and stays up, but about half the pings are lost |
@@ -113,9 +113,10 @@ was loaded.
 - With the display driver and the shell running (screen off first), the same
   steps pass: `devices` and `platform` three times each, six real 60 s sleeps
   (three with the GPU forced on), and one sleep woken by a short press of the
-  power key. Picture and touch work after waking. Each display off logs
-  `Failed to set display off: -22` and `Failed to un-initialize panel: -22`:
-  in 6.1 the DSI host is off before the panel driver sends its commands.
+  power key. Picture and touch work after waking. Without patch 0023 each
+  display off logs `Failed to set display off: -22` and `Failed to
+  un-initialize panel: -22`: in 6.1 the DSI host is off before the panel
+  driver sends its commands. 0023 sends them earlier; with it the log is clean.
 - Some off-screen GPU work hangs the GPU even when it is never suspended (seen
   with a small GLES test program, not with the shell). The reset after the hang
   fails (`gpu hw init failed: -22`): only a restart brings it back.
@@ -146,6 +147,10 @@ was loaded.
   is still logged at every disconnect and is harmless now.
 - **Changing the kernel can break test modules.** The sensor patch changed
   shared modem symbols, and an older `ipa.ko` was refused. Rebuild, never force.
+- **The sound card gave the codec too many SLIMbus slots.** `msm8998.c` passed
+  14 RX / 17 TX slots; WCD9335 holds 13 / 16, and the extra TX slot overwrote
+  the jack fields. Patches 0020 and 0021 fix it (0021 alone stops the card from
+  probing). 0022 starts jack detection armed for an insertion.
 
 ## Building
 
