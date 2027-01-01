@@ -3,7 +3,7 @@
 _flavor="postmarketos-qcom-msm8998"
 pkgname=linux-$_flavor
 pkgver=6.1.0
-pkgrel=6
+pkgrel=7
 _commit="b9550ca03daff5fd7664d10a045bd4ab073f81d4"
 pkgdesc="Mainline 6.1 kernel fork for MSM8998 devices"
 arch="aarch64"
@@ -38,6 +38,7 @@ source="
 	0007-wifi-ath10k-fix-skb-leak-on-incomplete-msdu.patch
 	0008-wifi-ath10k-trigger-hardware-recovery-upon-rx-failures.patch
 	0009-wifi-ath10k-make-in-order-rx-amsdu-buffers-persistent.patch
+	0010-arm64-dts-msm8998-oneplus-headphone-wcd9335.patch
 "
 builddir="$srcdir/linux-$_commit"
 
