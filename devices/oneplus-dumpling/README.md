@@ -55,8 +55,12 @@ Not working or not confirmed: sound, mobile data and calls, camera, sleep.
 
 Known issues:
 
-- The GPU is kept awake and at one fixed speed: it hangs when it is
-  suspended.
+- The GPU is kept awake and at one fixed speed. Without kernel patches 0014
+  and 0015 it hangs after a suspend; with them it passed two 5 minute tests,
+  before and after a restart, but it has not had longer use yet.
+- Some off-screen GPU work hangs the GPU even when it is never suspended
+  (seen with a small GLES test program, not with the shell). The reset after
+  the hang fails (`gpu hw init failed: -22`): only a restart brings it back.
 - The CPU runs without frequency scaling, so the fast cores are slow.
 - The speaker is off on purpose: its amplifier (TFA9891) has no working
   driver here, and a wrong setup could damage the speaker.
