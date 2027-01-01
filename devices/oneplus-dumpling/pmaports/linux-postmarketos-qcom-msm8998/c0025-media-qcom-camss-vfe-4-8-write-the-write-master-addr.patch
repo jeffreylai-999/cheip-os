@@ -1,0 +1,77 @@
+From 6ece08967c5e5c94ef4855ea59eff81a95ed149d Mon Sep 17 00:00:00 2001
+From: draft <draft@localhost>
+Date: Fri, 1 Jan 2027 19:44:24 +0800
+Subject: [PATCH 25/33] media: qcom: camss: vfe-4-8: write the write-master
+ address limits
+
+Port of V30 038540af7c89 (porthole 0105, Giuseppe Maggio). Only the
+camss-vfe.h hunk needed hand work: 6.1 has no vbif_base member.
+---
+ drivers/media/platform/qcom/camss/camss-vfe-4-8.c | 15 +++++++++++++++
+ .../media/platform/qcom/camss/camss-vfe-gen1.c    |  1 +
+ drivers/media/platform/qcom/camss/camss-vfe.h     |  1 +
+ 3 files changed, 17 insertions(+)
+
+diff --git a/drivers/media/platform/qcom/camss/camss-vfe-4-8.c b/drivers/media/platform/qcom/camss/camss-vfe-4-8.c
+index 363676d43..7b4475a89 100644
+--- a/drivers/media/platform/qcom/camss/camss-vfe-4-8.c
++++ b/drivers/media/platform/qcom/camss/camss-vfe-4-8.c
+@@ -109,6 +109,17 @@
+ #define VFE_0_BUS_IMAGE_MASTER_n_WR_CFG_WR_PATH_SHIFT	0
+ #define VFE_0_BUS_IMAGE_MASTER_n_WR_PING_ADDR(n)	(0x0a4 + 0x2c * (n))
+ #define VFE_0_BUS_IMAGE_MASTER_n_WR_PONG_ADDR(n)	(0x0ac + 0x2c * (n))
++/*
++ * VFE 4.7/4.8 added a per-buffer address limit beside each address register --
++ * that is why the write-master stride grew from 0x24 (4.0/4.4/4.6) to 0x2c.
++ * Downstream writes both, the limit as (addr + buf_size) & 0xffffffe0. The
++ * 4.7/4.8 ports bumped the stride but kept the 4.1 register list, so these two
++ * are never written and read zero -- and a write master whose address limit is
++ * zero cannot emit a single beat: it takes data in, fills its unified-buffer
++ * slice, raises BUS_OVERFLOW and never completes a burst.
++ */
++#define VFE_0_BUS_IMAGE_MASTER_n_WR_PING_ADDR_LIMIT(n)	(0x0a8 + 0x2c * (n))
++#define VFE_0_BUS_IMAGE_MASTER_n_WR_PONG_ADDR_LIMIT(n)	(0x0b0 + 0x2c * (n))
+ #define VFE_0_BUS_IMAGE_MASTER_n_WR_ADDR_CFG(n)		(0x0b4 + 0x2c * (n))
+ #define VFE_0_BUS_IMAGE_MASTER_n_WR_ADDR_CFG_FRM_BASED_SHIFT	1
+ #define VFE_0_BUS_IMAGE_MASTER_n_WR_ADDR_CFG_FRM_DROP_PER_SHIFT	2
+@@ -458,12 +469,16 @@ static void vfe_wm_set_ping_addr(struct vfe_device *vfe, u8 wm, u32 addr)
+ {
+ 	writel_relaxed(addr,
+ 		       vfe->base + VFE_0_BUS_IMAGE_MASTER_n_WR_PING_ADDR(wm));
++	writel_relaxed(addr ? (addr + vfe->sizeimage) & 0xffffffe0 : 0,
++		       vfe->base + VFE_0_BUS_IMAGE_MASTER_n_WR_PING_ADDR_LIMIT(wm));
+ }
+ 
+ static void vfe_wm_set_pong_addr(struct vfe_device *vfe, u8 wm, u32 addr)
+ {
+ 	writel_relaxed(addr,
+ 		       vfe->base + VFE_0_BUS_IMAGE_MASTER_n_WR_PONG_ADDR(wm));
++	writel_relaxed(addr ? (addr + vfe->sizeimage) & 0xffffffe0 : 0,
++		       vfe->base + VFE_0_BUS_IMAGE_MASTER_n_WR_PONG_ADDR_LIMIT(wm));
+ }
+ 
+ static int vfe_wm_get_ping_pong_status(struct vfe_device *vfe, u8 wm)
+diff --git a/drivers/media/platform/qcom/camss/camss-vfe-gen1.c b/drivers/media/platform/qcom/camss/camss-vfe-gen1.c
+index 4fd265d01..9e4ca4c40 100644
+--- a/drivers/media/platform/qcom/camss/camss-vfe-gen1.c
++++ b/drivers/media/platform/qcom/camss/camss-vfe-gen1.c
+@@ -138,6 +138,7 @@ static void vfe_output_init_addrs(struct vfe_device *vfe,
+ 		else
+ 			pong_addr = ping_addr;
+ 
++		vfe->sizeimage = line->video_out.active_fmt.fmt.pix_mp.plane_fmt[i].sizeimage;
+ 		vfe->ops_gen1->wm_set_ping_addr(vfe, output->wm_idx[i], ping_addr);
+ 		vfe->ops_gen1->wm_set_pong_addr(vfe, output->wm_idx[i], pong_addr);
+ 		if (sync)
+diff --git a/drivers/media/platform/qcom/camss/camss-vfe.h b/drivers/media/platform/qcom/camss/camss-vfe.h
+index cbc314c4e..aadea6ef8 100644
+--- a/drivers/media/platform/qcom/camss/camss-vfe.h
++++ b/drivers/media/platform/qcom/camss/camss-vfe.h
+@@ -131,6 +131,7 @@ struct vfe_device {
+ 	struct camss *camss;
+ 	u8 id;
+ 	void __iomem *base;
++	u32 sizeimage; /* active output, for the write master address limits */
+ 	u32 irq;
+ 	char irq_name[30];
+ 	struct camss_clock *clock;

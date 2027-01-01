@@ -1,0 +1,70 @@
+From 53945cf2691d7e06ca2b5560710090abc6a1c99c Mon Sep 17 00:00:00 2001
+From: draft <draft@localhost>
+Date: Fri, 1 Jan 2027 19:44:24 +0800
+Subject: [PATCH 21/33] media: qcom: camss: csiphy-3ph-1-0: walk the lane table
+ as a flat list
+
+Replaces V30 52b32ef05a9a on 6.1. The msm8998 table is not five equal
+per-lane blocks, so the walker must not assume that shape. No change for
+sdm845 and sm8250: same registers, same order.
+---
+ .../qcom/camss/camss-csiphy-3ph-1-0.c         | 32 +++++++++----------
+ 1 file changed, 16 insertions(+), 16 deletions(-)
+
+diff --git a/drivers/media/platform/qcom/camss/camss-csiphy-3ph-1-0.c b/drivers/media/platform/qcom/camss/camss-csiphy-3ph-1-0.c
+index 451a4c9b3..6d739f68e 100644
+--- a/drivers/media/platform/qcom/camss/camss-csiphy-3ph-1-0.c
++++ b/drivers/media/platform/qcom/camss/camss-csiphy-3ph-1-0.c
+@@ -416,36 +416,36 @@ static void csiphy_gen2_config_lanes(struct csiphy_device *csiphy,
+ 				     u8 settle_cnt)
+ {
+ 	const struct csiphy_reg_t *r;
+-	int i, l, array_size;
++	int i, array_size;
+ 	u32 val;
+ 
+ 	switch (csiphy->camss->version) {
+ 	case CAMSS_845:
+ 		r = &lane_regs_sdm845[0][0];
+-		array_size = ARRAY_SIZE(lane_regs_sdm845[0]);
++		array_size = ARRAY_SIZE(lane_regs_sdm845) *
++			     ARRAY_SIZE(lane_regs_sdm845[0]);
+ 		break;
+ 	case CAMSS_8250:
+ 		r = &lane_regs_sm8250[0][0];
+-		array_size = ARRAY_SIZE(lane_regs_sm8250[0]);
++		array_size = ARRAY_SIZE(lane_regs_sm8250) *
++			     ARRAY_SIZE(lane_regs_sm8250[0]);
+ 		break;
+ 	default:
+ 		unreachable();
+ 	}
+ 
+-	for (l = 0; l < 5; l++) {
+-		for (i = 0; i < array_size; i++, r++) {
+-			switch (r->csiphy_param_type) {
+-			case CSIPHY_SETTLE_CNT_LOWER_BYTE:
+-				val = settle_cnt & 0xff;
+-				break;
+-			case CSIPHY_DNP_PARAMS:
+-				continue;
+-			default:
+-				val = r->reg_data;
+-				break;
+-			}
+-			writel_relaxed(val, csiphy->base + r->reg_addr);
++	for (i = 0; i < array_size; i++, r++) {
++		switch (r->csiphy_param_type) {
++		case CSIPHY_SETTLE_CNT_LOWER_BYTE:
++			val = settle_cnt & 0xff;
++			break;
++		case CSIPHY_DNP_PARAMS:
++			continue;
++		default:
++			val = r->reg_data;
++			break;
+ 		}
++		writel_relaxed(val, csiphy->base + r->reg_addr);
+ 	}
+ }
+ 

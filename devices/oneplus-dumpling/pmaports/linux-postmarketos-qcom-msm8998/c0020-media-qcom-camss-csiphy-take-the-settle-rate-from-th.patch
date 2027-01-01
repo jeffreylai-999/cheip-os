@@ -1,0 +1,51 @@
+From 0c50a279ab6857c0fda812cede3c8f06edd53d47 Mon Sep 17 00:00:00 2001
+From: draft <draft@localhost>
+Date: Fri, 1 Jan 2027 19:44:24 +0800
+Subject: [PATCH 20/33] media: qcom: camss: csiphy: take the settle rate from
+ the timer clock
+
+Hand port of V30 c1a76b99b604 (porthole 0035, Giuseppe Maggio). 6.1 has
+no csiphy_match_clock_name(), so the helper is added here.
+---
+ .../media/platform/qcom/camss/camss-csiphy.c  | 20 +++++++++++++++++--
+ 1 file changed, 18 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/media/platform/qcom/camss/camss-csiphy.c b/drivers/media/platform/qcom/camss/camss-csiphy.c
+index 3f726a723..91fb5f662 100644
+--- a/drivers/media/platform/qcom/camss/camss-csiphy.c
++++ b/drivers/media/platform/qcom/camss/camss-csiphy.c
+@@ -120,6 +120,19 @@ static u8 csiphy_get_bpp(const struct csiphy_format *formats,
+ 	return formats[0].bpp;
+ }
+ 
++static bool __printf(2, 3)
++csiphy_match_clock_name(const char *clock_name, const char *format, ...)
++{
++	char name[16]; /* csiphyXXX_timer\0 */
++	va_list args;
++
++	va_start(args, format);
++	vsnprintf(name, sizeof(name), format, args);
++	va_end(args);
++
++	return !strcmp(clock_name, name);
++}
++
+ /*
+  * csiphy_set_clock_rates - Calculate and set clock rates on CSIPHY module
+  * @csiphy: CSIPHY device
+@@ -170,9 +183,12 @@ static int csiphy_set_clock_rates(struct csiphy_device *csiphy)
+ 				return -EINVAL;
+ 			}
+ 
+-			csiphy->timer_clk_rate = round_rate;
++			/* Only the timer clock drives the settle counter */
++			if (csiphy_match_clock_name(clock->name, "csiphy%d_timer",
++						    csiphy->id))
++				csiphy->timer_clk_rate = round_rate;
+ 
+-			ret = clk_set_rate(clock->clk, csiphy->timer_clk_rate);
++			ret = clk_set_rate(clock->clk, round_rate);
+ 			if (ret < 0) {
+ 				dev_err(dev, "clk set rate failed: %d\n", ret);
+ 				return ret;

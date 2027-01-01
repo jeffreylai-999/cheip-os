@@ -1,0 +1,78 @@
+From cc0a139f2ac76c1fc3c635490abb62eceb620fe6 Mon Sep 17 00:00:00 2001
+From: draft <draft@localhost>
+Date: Fri, 1 Jan 2027 19:44:24 +0800
+Subject: [PATCH 30/33] i2c: qcom-cci: optional vio supply
+
+Hand port of the vio part of SanjayRavindran 4ac2915989 (OnePlus 5T,
+6.18). V30 does not have it. The halt-on-timeout change in the same
+commit is not taken: cci_halt() waits for the same completion again.
+
+The draft DT does not use vio-supply, so nothing gets powered by this.
+---
+ drivers/i2c/busses/i2c-qcom-cci.c | 27 ++++++++++++++++++++++++++-
+ 1 file changed, 26 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/i2c/busses/i2c-qcom-cci.c b/drivers/i2c/busses/i2c-qcom-cci.c
+index a4b97fe3c..28a7f8c5c 100644
+--- a/drivers/i2c/busses/i2c-qcom-cci.c
++++ b/drivers/i2c/busses/i2c-qcom-cci.c
+@@ -11,6 +11,7 @@
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
+ #include <linux/pm_runtime.h>
++#include <linux/regulator/consumer.h>
+ 
+ #define CCI_HW_VERSION				0x0
+ #define CCI_RESET_CMD				0x004
+@@ -131,6 +132,7 @@ struct cci {
+ 	const struct cci_data *data;
+ 	struct clk_bulk_data *clocks;
+ 	int nclocks;
++	struct regulator *vio;
+ 	struct cci_master master[NUM_MASTERS];
+ };
+ 
+@@ -469,12 +471,26 @@ static const struct i2c_algorithm cci_algo = {
+ 
+ static int cci_enable_clocks(struct cci *cci)
+ {
+-	return clk_bulk_prepare_enable(cci->nclocks, cci->clocks);
++	int ret;
++
++	if (cci->vio) {
++		ret = regulator_enable(cci->vio);
++		if (ret)
++			return ret;
++	}
++
++	ret = clk_bulk_prepare_enable(cci->nclocks, cci->clocks);
++	if (ret && cci->vio)
++		regulator_disable(cci->vio);
++
++	return ret;
+ }
+ 
+ static void cci_disable_clocks(struct cci *cci)
+ {
+ 	clk_bulk_disable_unprepare(cci->nclocks, cci->clocks);
++	if (cci->vio)
++		regulator_disable(cci->vio);
+ }
+ 
+ static int __maybe_unused cci_suspend_runtime(struct device *dev)
+@@ -595,6 +611,15 @@ static int cci_probe(struct platform_device *pdev)
+ 	}
+ 	cci->nclocks = ret;
+ 
++	/* I/O rail of the bus, only if the DT names one */
++	cci->vio = devm_regulator_get_optional(dev, "vio");
++	if (IS_ERR(cci->vio)) {
++		if (PTR_ERR(cci->vio) != -ENODEV)
++			return dev_err_probe(dev, PTR_ERR(cci->vio),
++					     "failed to get vio\n");
++		cci->vio = NULL;
++	}
++
+ 	/* Retrieve CCI clock rate */
+ 	for (i = 0; i < cci->nclocks; i++) {
+ 		if (!strcmp(cci->clocks[i].id, "cci")) {

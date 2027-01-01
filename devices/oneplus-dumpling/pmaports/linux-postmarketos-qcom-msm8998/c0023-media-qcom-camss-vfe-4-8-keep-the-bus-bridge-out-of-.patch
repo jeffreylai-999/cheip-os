@@ -1,0 +1,38 @@
+From e9bf98e5e5af6e64ac49666026d65a7d00591da8 Mon Sep 17 00:00:00 2001
+From: draft <draft@localhost>
+Date: Fri, 1 Jan 2027 19:44:24 +0800
+Subject: [PATCH 23/33] media: qcom: camss: vfe-4-8: keep the bus bridge out of
+ the global reset
+
+Clean apply of V30 318cf8c8364d (porthole 0039, Giuseppe Maggio).
+---
+ drivers/media/platform/qcom/camss/camss-vfe-4-8.c | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/media/platform/qcom/camss/camss-vfe-4-8.c b/drivers/media/platform/qcom/camss/camss-vfe-4-8.c
+index db847b480..363676d43 100644
+--- a/drivers/media/platform/qcom/camss/camss-vfe-4-8.c
++++ b/drivers/media/platform/qcom/camss/camss-vfe-4-8.c
+@@ -273,6 +273,14 @@ static inline void vfe_reg_set(struct vfe_device *vfe, u32 reg, u32 set_bits)
+ 	writel_relaxed(bits | set_bits, vfe->base + reg);
+ }
+ 
++/*
++ * VFE 4.8 does not reset the AXI bus bridge along with the rest of the core:
++ * the vendor driver picks 0x3f7 here where 4.7 uses 0x3ff, the one bit of
++ * difference being BUS_BDG. A bridge reset issued while its clocks and the
++ * VBIF are up comes back refusing grants, so the write masters latch their
++ * configuration and take pixel data but never issue a beat and never
++ * acknowledge a halt.
++ */
+ static void vfe_global_reset(struct vfe_device *vfe)
+ {
+ 	u32 reset_bits = VFE_0_GLOBAL_RESET_CMD_IDLE_CGC	|
+@@ -281,7 +289,6 @@ static void vfe_global_reset(struct vfe_device *vfe)
+ 			 VFE_0_GLOBAL_RESET_CMD_BUS_MISR	|
+ 			 VFE_0_GLOBAL_RESET_CMD_PM		|
+ 			 VFE_0_GLOBAL_RESET_CMD_REGISTER	|
+-			 VFE_0_GLOBAL_RESET_CMD_BUS_BDG		|
+ 			 VFE_0_GLOBAL_RESET_CMD_BUS		|
+ 			 VFE_0_GLOBAL_RESET_CMD_CAMIF		|
+ 			 VFE_0_GLOBAL_RESET_CMD_CORE;

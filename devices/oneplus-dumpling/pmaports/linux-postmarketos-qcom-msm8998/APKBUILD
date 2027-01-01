@@ -3,7 +3,7 @@
 _flavor="postmarketos-qcom-msm8998"
 pkgname=linux-$_flavor
 pkgver=6.1.0
-pkgrel=93
+pkgrel=94
 _commit="b9550ca03daff5fd7664d10a045bd4ab073f81d4"
 pkgdesc="Mainline 6.1 kernel fork for MSM8998 devices"
 arch="aarch64"
@@ -46,9 +46,26 @@ source="
 	0015-drm-msm-always-recover-the-gpu.patch
 	0016-wifi-ath10k-no-txbf-write-on-disconnect.patch
 	0017-clk-qcom-mmcc-msm8998-add-the-missing-mnd_width-to-t.patch
+	c0018-clk-qcom-mmcc-msm8998-don-t-check-halt-bit-on-some-b.patch
+	c0019-clk-qcom-mmcc-msm8998-keep-the-MMSS-config-NoC-AHB-c.patch
+	c0020-media-qcom-camss-csiphy-take-the-settle-rate-from-th.patch
+	c0021-media-qcom-camss-csiphy-3ph-1-0-walk-the-lane-table-.patch
+	c0022-media-qcom-camss-vfe-4-8-override-the-write-master-c.patch
+	c0023-media-qcom-camss-vfe-4-8-keep-the-bus-bridge-out-of-.patch
+	c0024-media-qcom-camss-add-support-for-the-MSM8998-CAMSS.patch
+	c0025-media-qcom-camss-vfe-4-8-write-the-write-master-addr.patch
+	c0026-media-qcom-camss-vfe-gen1-write-every-frame-the-call.patch
+	c0027-media-qcom-camss-ispif-clear-the-msm8998-interface-s.patch
+	c0028-media-qcom-camss-vfe-4-8-park-idle-write-masters-on-.patch
+	c0029-media-qcom-camss-vote-memory-bandwidth-for-the-msm89.patch
+	c0030-i2c-qcom-cci-optional-vio-supply.patch
+	c0031-media-i2c-add-a-Sony-IMX371-driver.patch
+	c0032-arm64-dts-qcom-msm8998-add-CAMSS-and-CCI.patch
+	c0033-arm64-dts-qcom-msm8998-oneplus-dumpling-describe-the.patch
 	0018-clk-qcom-gcc-msm8998-use-retention-for-usb-gdsc.patch
 	0019-FALLBACK-clk-qcom-mmcc-msm8998-take-24-MHz-MCLK-from-GPLL0.patch
 	T1-TEST-ONLY-arm64-dts-dumpling-program-MCLK1-to-24-MHz.patch
+	T2-TEST-ONLY-arm64-dts-msm8998-oneplus-dumpling-enable-.patch
 "
 builddir="$srcdir/linux-$_commit"
 
@@ -72,7 +89,8 @@ prepare() {
 		--enable CONFIG_IIO_BUFFER \
 		--enable CONFIG_IIO_KFIFO_BUF \
 		--module CONFIG_IIO_QCOM_SMGR \
-		--enable CONFIG_SUSPEND
+		--enable CONFIG_SUSPEND \
+		--module CONFIG_VIDEO_IMX371
 	make ARCH="$_carch" olddefconfig
 }
 
