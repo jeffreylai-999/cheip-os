@@ -1,0 +1,291 @@
+From: Cheip OS test <noreply@localhost>
+Subject: [PATCH TEST] ASoC: qcom: q6routing: move a running stream when its
+ mixer changes
+
+A q6routing mixer put only changes DAPM and session->port_id. The ADM
+copp and the ASM->ADM matrix map are set up once, in
+q6routing_stream_open() from the front end's prepare. DPCM does start
+the new back end when a mixer connects it during playback, but no copp
+is opened for it and the stream stays mapped to the old copp:
+
+ - "new port on, old port off": sound stays on the old port (its DAPM
+   path stays connected, because put() ignores "off" for a port that is
+   not session->port_id) and the new port plays silence.
+ - "old port off, new port on": the old AFE port stops, the stream's
+   only copp is on a stopped port, the DSP stops taking data and the
+   write times out (-EIO).
+
+And since the gain limit code looks for sessions by port_id, a running
+stream left on the limited port no longer got gain changes.
+
+When a mixer connects a port to a running session, open a copp on it
+(with the port's gain limit set first), map the stream to it, then close
+the old copps. Remember which port a session's copps are on (copp_port)
+and use that for the gain limit. Track the connected DAPM paths per
+session so that "off" always disconnects a path that is connected.
+
+TEST PATCH, on top of 0001-0003. Not tested on a phone.
+---
+--- a/sound/soc/qcom/qdsp6/q6routing.c
++++ b/sound/soc/qcom/qdsp6/q6routing.c
+@@ -336,6 +336,10 @@
+ 	int fedai_id;
+ 	unsigned long copp_map;
+ 	struct q6copp *copps[MAX_COPPS_PER_PORT];
++	/* port the copps in copp_map are open on, -1 if none */
++	int copp_port;
++	/* ports whose mixer path is connected in DAPM for this session */
++	DECLARE_BITMAP(dapm_ports, AFE_MAX_PORTS);
+ };
+ 
+ /*
+@@ -375,7 +379,7 @@
+ 
+ 	for (i = 0; i < MAX_SESSIONS; i++) {
+ 		session = &routing_data->sessions[i];
+-		if (session->port_id != port_id || session->fedai_id < 0)
++		if (session->copp_port != port_id || session->fedai_id < 0)
+ 			continue;
+ 
+ 		for_each_set_bit(idx, &session->copp_map, MAX_COPPS_PER_PORT) {
+@@ -497,6 +501,7 @@
+ 
+ 	mutex_lock(&routing_data->lock);
+ 	session->fedai_id = fedai_id;
++	session->perf_mode = perf_mode;
+ 
+ 	session->path_type = pdata->path_type;
+ 	session->sample_rate = pdata->sample_rate;
+@@ -528,7 +533,7 @@
+ 			struct session_data *other = &routing_data->sessions[j];
+ 
+ 			if (other == session ||
+-			    other->port_id != session->port_id ||
++			    other->copp_port != session->port_id ||
+ 			    other->fedai_id < 0 || !other->copp_map)
+ 				continue;
+ 			if (other->copp_map != BIT(copp_idx)) {
+@@ -554,6 +559,7 @@
+ 	}
+ 	set_bit(copp_idx, &session->copp_map);
+ 	session->copps[copp_idx] = copp;
++	session->copp_port = session->port_id;
+ 
+ 	for_each_set_bit(j, &session->copp_map, MAX_COPPS_PER_PORT) {
+ 		payload.port_id[num_copps] = session->port_id;
+@@ -614,10 +620,170 @@
+ 
+ 	session->fedai_id = -1;
+ 	session->copp_map = 0;
++	session->copp_port = -1;
+ 	mutex_unlock(&routing_data->lock);
+ }
+ EXPORT_SYMBOL_GPL(q6routing_stream_close);
+ 
++/* Called with routing_data->lock held. */
++static bool q6routing_copp_shared(struct session_data *session,
++				  struct q6copp *copp)
++{
++	int i, idx;
++
++	for (i = 0; i < MAX_SESSIONS; i++) {
++		struct session_data *other = &routing_data->sessions[i];
++
++		if (other == session || other->fedai_id < 0)
++			continue;
++		for_each_set_bit(idx, &other->copp_map, MAX_COPPS_PER_PORT)
++			if (other->copps[idx] == copp)
++				return true;
++	}
++
++	return false;
++}
++
++/* Called with routing_data->lock held. */
++static int q6routing_map_session(struct session_data *session, int stream_id)
++{
++	struct route_payload payload = { 0 };
++	int idx;
++
++	for_each_set_bit(idx, &session->copp_map, MAX_COPPS_PER_PORT) {
++		payload.port_id[payload.num_copps] = session->copp_port;
++		payload.copp_idx[payload.num_copps] = idx;
++		payload.num_copps++;
++	}
++	if (!payload.num_copps)
++		return -EINVAL;
++	payload.session_id = stream_id;
++
++	return q6adm_matrix_map(routing_data->dev, session->path_type,
++				payload, session->perf_mode);
++}
++
++/*
++ * Move a running stream to another port. The mixer put has already
++ * connected the port in DAPM, so DPCM has started its back end and
++ * routing_hw_params() has filled port_data for it. Open a copp on the new
++ * port (with its gain limit, if any), point the stream at it, then close
++ * the old copps. If anything fails the stream keeps its old copps.
++ *
++ * Called with routing_data->lock held.
++ */
++static int q6routing_move_session(struct session_data *session,
++				  int stream_id, int port_id)
++{
++	struct session_data *pdata = &routing_data->port_data[port_id];
++	struct port_gain *pg = &routing_data->port_gain[port_id];
++	struct device *dev = routing_data->dev;
++	struct q6copp *copp;
++	bool limited;
++	int idx, j, ret, topology;
++
++	/* not running: q6routing_stream_open() will route it */
++	if (session->fedai_id < 0 || !session->copp_map)
++		return 0;
++
++	limited = pg->limited && session->path_type == ADM_PATH_PLAYBACK;
++
++	if (session->copp_port == port_id) {
++		/* back to the port its copps are on (after a mixer off) */
++		if (limited) {
++			for_each_set_bit(idx, &session->copp_map,
++					 MAX_COPPS_PER_PORT) {
++				ret = q6adm_set_master_gain(dev,
++						session->copps[idx],
++						q6routing_port_gain(pg));
++				if (ret)
++					return ret;
++			}
++		}
++		return q6routing_map_session(session, stream_id);
++	}
++
++	if (pdata->path_type != session->path_type || !pdata->sample_rate ||
++	    !pdata->channels || !pdata->bits_per_sample) {
++		dev_err(dev, "port %d has no parameters, MultiMedia%d not moved\n",
++			port_id, stream_id);
++		return -EINVAL;
++	}
++
++	topology = limited ? DEFAULT_COPP_TOPOLOGY : NULL_COPP_TOPOLOGY;
++	copp = q6adm_open(dev, port_id, session->path_type,
++			  pdata->sample_rate, pdata->channels, topology,
++			  session->perf_mode, pdata->bits_per_sample, 0, 0);
++	if (IS_ERR_OR_NULL(copp))
++		return -EINVAL;
++	idx = q6adm_get_copp_id(copp);
++
++	if (limited) {
++		/* same rule as q6routing_stream_open(): one copp per port */
++		for (j = 0; j < MAX_SESSIONS; j++) {
++			struct session_data *other = &routing_data->sessions[j];
++
++			if (other == session || other->copp_port != port_id ||
++			    other->fedai_id < 0 || !other->copp_map)
++				continue;
++			if (other->copp_map != BIT(idx)) {
++				ret = -EBUSY;
++				goto close_new;
++			}
++		}
++
++		/* the limit is in place before any sample reaches the copp */
++		ret = q6adm_set_master_gain(dev, copp, q6routing_port_gain(pg));
++		if (ret)
++			goto close_new;
++	}
++
++	{
++		struct route_payload payload = { 0 };
++
++		payload.num_copps = 1;
++		payload.port_id[0] = port_id;
++		payload.copp_idx[0] = idx;
++		payload.session_id = stream_id;
++		ret = q6adm_matrix_map(dev, session->path_type, payload,
++				       session->perf_mode);
++		if (ret)
++			goto close_new;
++	}
++
++	/* the stream now plays to the new copp only: close the old ones */
++	for_each_set_bit(j, &session->copp_map, MAX_COPPS_PER_PORT) {
++		struct q6copp *old = session->copps[j];
++
++		session->copps[j] = NULL;
++		if (!old)
++			continue;
++		if (q6routing_copp_shared(session, old))
++			dev_warn(dev, "copp %d on port %d shared, left open\n",
++				 j, session->copp_port);
++		else
++			q6adm_close(dev, old);
++	}
++
++	session->copp_map = BIT(idx);
++	session->copps[idx] = copp;
++	session->copp_port = port_id;
++	session->sample_rate = pdata->sample_rate;
++	session->channels = pdata->channels;
++	session->bits_per_sample = pdata->bits_per_sample;
++
++	dev_info(dev, "MultiMedia%d moved to port %d\n", stream_id, port_id);
++
++	return 0;
++
++close_new:
++	dev_err(dev, "MultiMedia%d not moved to port %d (%d)\n",
++		stream_id, port_id, ret);
++	if (!q6routing_copp_shared(session, copp))
++		q6adm_close(dev, copp);
++	return ret;
++}
++
+ static int msm_routing_get_audio_mixer(struct snd_kcontrol *kcontrol,
+ 				       struct snd_ctl_elem_value *ucontrol)
+ {
+@@ -652,17 +818,34 @@
+ 	int session_id = mc->shift;
+ 	struct session_data *session = &data->sessions[session_id];
+ 
++	int old_port, ret;
++
+ 	if (ucontrol->value.integer.value[0]) {
+ 		if (session->port_id == be_id)
+ 			return 0;
+ 
++		old_port = session->port_id;
+ 		session->port_id = be_id;
++		set_bit(be_id, session->dapm_ports);
++		/* starts the back end if the front end is running */
+ 		snd_soc_dapm_mixer_update_power(dapm, kcontrol, 1, update);
++
++		mutex_lock(&data->lock);
++		ret = q6routing_move_session(session, session_id + 1, be_id);
++		if (ret)
++			session->port_id = old_port;
++		mutex_unlock(&data->lock);
+ 	} else {
+-		if (session->port_id == -1 || session->port_id != be_id)
++		/*
++		 * A path stays connected in DAPM until its own mixer is set
++		 * off, even after the stream was moved to another port.
++		 */
++		if (!test_bit(be_id, session->dapm_ports))
+ 			return 0;
+ 
+-		session->port_id = -1;
++		clear_bit(be_id, session->dapm_ports);
++		if (session->port_id == be_id)
++			session->port_id = -1;
+ 		snd_soc_dapm_mixer_update_power(dapm, kcontrol, 0, update);
+ 	}
+ 
+@@ -1247,6 +1430,7 @@
+ 	for (i = 0; i < MAX_SESSIONS; i++) {
+ 		routing_data->sessions[i].port_id = -1;
+ 		routing_data->sessions[i].fedai_id = -1;
++		routing_data->sessions[i].copp_port = -1;
+ 	}
+ 
+ 	return 0;
