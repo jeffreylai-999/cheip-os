@@ -25,10 +25,15 @@ and use that for the gain limit. Track the connected DAPM paths per
 session so that "off" always disconnects a path that is connected.
 
 TEST PATCH, on top of 0001-0003. Not tested on a phone.
+
+v2: q6adm_matrix_map() returns the time left of its wait (> 0) on success;
+treat only < 0 as an error (v1 undid every move: "not moved ... (996)").
 ---
+diff --git a/sound/soc/qcom/qdsp6/q6routing.c b/sound/soc/qcom/qdsp6/q6routing.c
+index e7e2245ef..5a7190832 100644
 --- a/sound/soc/qcom/qdsp6/q6routing.c
 +++ b/sound/soc/qcom/qdsp6/q6routing.c
-@@ -336,6 +336,10 @@
+@@ -336,6 +336,10 @@ struct session_data {
  	int fedai_id;
  	unsigned long copp_map;
  	struct q6copp *copps[MAX_COPPS_PER_PORT];
@@ -39,7 +44,7 @@ TEST PATCH, on top of 0001-0003. Not tested on a phone.
  };
  
  /*
-@@ -375,7 +379,7 @@
+@@ -375,7 +379,7 @@ static int q6routing_apply_port_gain(int port_id)
  
  	for (i = 0; i < MAX_SESSIONS; i++) {
  		session = &routing_data->sessions[i];
@@ -48,7 +53,7 @@ TEST PATCH, on top of 0001-0003. Not tested on a phone.
  			continue;
  
  		for_each_set_bit(idx, &session->copp_map, MAX_COPPS_PER_PORT) {
-@@ -497,6 +501,7 @@
+@@ -497,6 +501,7 @@ int q6routing_stream_open(int fedai_id, int perf_mode,
  
  	mutex_lock(&routing_data->lock);
  	session->fedai_id = fedai_id;
@@ -56,7 +61,7 @@ TEST PATCH, on top of 0001-0003. Not tested on a phone.
  
  	session->path_type = pdata->path_type;
  	session->sample_rate = pdata->sample_rate;
-@@ -528,7 +533,7 @@
+@@ -528,7 +533,7 @@ int q6routing_stream_open(int fedai_id, int perf_mode,
  			struct session_data *other = &routing_data->sessions[j];
  
  			if (other == session ||
@@ -65,7 +70,7 @@ TEST PATCH, on top of 0001-0003. Not tested on a phone.
  			    other->fedai_id < 0 || !other->copp_map)
  				continue;
  			if (other->copp_map != BIT(copp_idx)) {
-@@ -554,6 +559,7 @@
+@@ -554,6 +559,7 @@ int q6routing_stream_open(int fedai_id, int perf_mode,
  	}
  	set_bit(copp_idx, &session->copp_map);
  	session->copps[copp_idx] = copp;
@@ -73,7 +78,7 @@ TEST PATCH, on top of 0001-0003. Not tested on a phone.
  
  	for_each_set_bit(j, &session->copp_map, MAX_COPPS_PER_PORT) {
  		payload.port_id[num_copps] = session->port_id;
-@@ -614,10 +620,170 @@
+@@ -614,10 +620,173 @@ void q6routing_stream_close(int fedai_id, int stream_type)
  
  	session->fedai_id = -1;
  	session->copp_map = 0;
@@ -105,7 +110,7 @@ TEST PATCH, on top of 0001-0003. Not tested on a phone.
 +static int q6routing_map_session(struct session_data *session, int stream_id)
 +{
 +	struct route_payload payload = { 0 };
-+	int idx;
++	int idx, ret;
 +
 +	for_each_set_bit(idx, &session->copp_map, MAX_COPPS_PER_PORT) {
 +		payload.port_id[payload.num_copps] = session->copp_port;
@@ -116,8 +121,10 @@ TEST PATCH, on top of 0001-0003. Not tested on a phone.
 +		return -EINVAL;
 +	payload.session_id = stream_id;
 +
-+	return q6adm_matrix_map(routing_data->dev, session->path_type,
-+				payload, session->perf_mode);
++	ret = q6adm_matrix_map(routing_data->dev, session->path_type,
++			       payload, session->perf_mode);
++	/* the time left on success (wait_event_timeout), not an error */
++	return ret < 0 ? ret : 0;
 +}
 +
 +/*
@@ -204,7 +211,8 @@ TEST PATCH, on top of 0001-0003. Not tested on a phone.
 +		payload.session_id = stream_id;
 +		ret = q6adm_matrix_map(dev, session->path_type, payload,
 +				       session->perf_mode);
-+		if (ret)
++		/* > 0 on success: the time left of the wait */
++		if (ret < 0)
 +			goto close_new;
 +	}
 +
@@ -244,7 +252,7 @@ TEST PATCH, on top of 0001-0003. Not tested on a phone.
  static int msm_routing_get_audio_mixer(struct snd_kcontrol *kcontrol,
  				       struct snd_ctl_elem_value *ucontrol)
  {
-@@ -652,17 +818,34 @@
+@@ -652,17 +821,34 @@ static int msm_routing_put_audio_mixer(struct snd_kcontrol *kcontrol,
  	int session_id = mc->shift;
  	struct session_data *session = &data->sessions[session_id];
  
@@ -281,7 +289,7 @@ TEST PATCH, on top of 0001-0003. Not tested on a phone.
  		snd_soc_dapm_mixer_update_power(dapm, kcontrol, 0, update);
  	}
  
-@@ -1247,6 +1430,7 @@
+@@ -1247,6 +1433,7 @@ static int msm_routing_probe(struct snd_soc_component *c)
  	for (i = 0; i < MAX_SESSIONS; i++) {
  		routing_data->sessions[i].port_id = -1;
  		routing_data->sessions[i].fedai_id = -1;
