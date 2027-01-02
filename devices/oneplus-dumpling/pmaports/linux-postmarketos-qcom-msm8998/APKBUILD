@@ -3,7 +3,7 @@
 _flavor="postmarketos-qcom-msm8998"
 pkgname=linux-$_flavor
 pkgver=6.1.0
-pkgrel=99
+pkgrel=108
 _commit="b9550ca03daff5fd7664d10a045bd4ab073f81d4"
 pkgdesc="Mainline 6.1 kernel fork for MSM8998 devices"
 arch="aarch64"
@@ -106,7 +106,10 @@ prepare() {
 		--enable CONFIG_USB_XHCI_PLATFORM \
 		--module CONFIG_SND_USB_AUDIO \
 		--enable CONFIG_SUSPEND \
-		--module CONFIG_VIDEO_IMX371
+		--module CONFIG_VIDEO_IMX371 \
+		--enable CONFIG_DMABUF_HEAPS \
+		--enable CONFIG_DMABUF_HEAPS_SYSTEM \
+		--enable CONFIG_UDMABUF
 	make ARCH="$_carch" olddefconfig
 }
 
