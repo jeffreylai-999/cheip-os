@@ -3,7 +3,7 @@
 _flavor="postmarketos-qcom-msm8998"
 pkgname=linux-$_flavor
 pkgver=6.1.0
-pkgrel=104
+pkgrel=105
 _commit="b9550ca03daff5fd7664d10a045bd4ab073f81d4"
 pkgdesc="Mainline 6.1 kernel fork for MSM8998 devices"
 arch="aarch64"
@@ -63,6 +63,7 @@ source="
 	0033-ASoC-qcom-q6routing-add-a-gain-limit-for-RX-ports.patch
 	0034-ASoC-qcom-msm8998-speaker-on-QUAT-MI2S-with-a-gain-l.patch
 	0035-arm64-dts-qcom-msm8998-oneplus-enable-the-TFA9890-lo.patch
+	0036-drm-msm-cmd-mode-no-wait-for-the-transfer-after-the-.patch
 "
 builddir="$srcdir/linux-$_commit"
 

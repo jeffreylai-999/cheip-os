@@ -1,0 +1,175 @@
+From 27bfa180988d59532874b50e46cee6f1cd21c44d Mon Sep 17 00:00:00 2001
+From: jeffreylai-999 <jeffreylai-999@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 16:36:42 +0800
+Subject: [PATCH] drm/msm: cmd mode: no wait for the transfer after the kickoff
+
+msm_atomic_commit_tail() kicks a frame off and then waits for it to be
+done (on a command mode panel: pp_done, the end of the DSI transfer)
+before it signals hw_done, sends the page flip event and cleans up. The
+next nonblocking commit waits for that hw_done in
+drm_atomic_helper_wait_for_dependencies(), so after pp_done two threads
+must wake up in turn (this commit's, then the next one's) and the next
+one must still program the planes before the next TE. On the OnePlus
+5T's s6e3fc1 panel the transfer takes about 14 ms of the 16.7 ms TE
+period, which leaves about 2.7 ms for all of that; a frame that misses
+it waits a whole TE more.
+
+On a command mode panel that wait protects nothing:
+
+ - the hardware reads a framebuffer only during the transfer that a
+   kickoff starts; without autorefresh nothing reads it again later;
+ - the framebuffers this commit releases belong to the previous frame,
+   whose transfer ended before this kickoff: prepare_for_kickoff()
+   waited for its pp_done;
+ - the next commit waits for this frame's pp_done before it touches the
+   hardware: the wait_flush at the top of msm_atomic_commit_tail()
+   (wait_for_commit_done(): is_started() is always true in this tree,
+   so it waits for pp_done) and again in prepare_for_kickoff().
+
+So let the backend say when the wait after the kickoff may be left out:
+DPU does when every crtc of the commit is active and drives a command
+mode interface, and only for commits without a modeset. Then the next
+commit is already waiting for pp_done when it comes, and only one thread
+wakes up before the kickoff. Video mode, writeback, modesets and the
+other backends keep the wait as before.
+
+The page flip event now goes out right after the kickoff instead of at
+the read pointer (or at pp_done before that). The buffer userspace gets
+back then is the previous frame's, whose transfer is already over, so
+it is safe to draw into; the event's timestamp is the last TE before
+the frame goes out, one period early. Userspace still has at most one
+flip in flight (drm_atomic_helper_setup_commit() refuses a nonblocking
+commit before the previous flip_done), and the kernel at most one
+commit waiting behind the transfer.
+
+The same idea as the Pixel 2 (taimen) patch "drm/msm: pipeline commits
+by dropping the post-kickoff flush wait" by Giuseppe Maggio, limited
+here to command mode.
+
+Tested on a OnePlus 5T: only compiled, not yet run.
+---
+ drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c | 32 +++++++++++++++++++++++++
+ drivers/gpu/drm/msm/msm_atomic.c        | 23 ++++++++++++++----
+ drivers/gpu/drm/msm/msm_kms.h           | 11 +++++++++
+ 3 files changed, 62 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
+index 5e6e26261..bc99242da 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_kms.c
+@@ -534,6 +534,37 @@ static void dpu_kms_wait_flush(struct msm_kms *kms, unsigned crtc_mask)
+ 		dpu_kms_wait_for_commit_done(kms, crtc);
+ }
+ 
++/*
++ * On a command mode panel the hardware reads a framebuffer only during the
++ * transfer that a kickoff starts, and every path that touches the hardware
++ * again waits for the transfer in flight to end first: the wait_flush at the
++ * top of msm_atomic_commit_tail() (wait_for_commit_done: is_started() is
++ * always true here, so it waits for pp_done) and prepare_for_kickoff().  The
++ * framebuffers a commit releases after its kickoff belong to the previous
++ * frame, whose transfer ended before that kickoff, so the wait after the
++ * kickoff protects nothing and only delays hw_done and the page flip event.
++ * Video mode and writeback keep it: there the old framebuffer is read until
++ * the next vsync.
++ */
++static bool dpu_kms_flush_wait_optional(struct msm_kms *kms, unsigned crtc_mask)
++{
++	struct dpu_kms *dpu_kms = to_dpu_kms(kms);
++	struct drm_encoder *encoder;
++	struct drm_crtc *crtc;
++
++	for_each_crtc_mask(dpu_kms->dev, crtc, crtc_mask) {
++		if (!crtc->state->active)
++			return false;
++
++		drm_for_each_encoder_mask(encoder, crtc->dev,
++					  crtc->state->encoder_mask)
++			if (dpu_encoder_get_intf_mode(encoder) != INTF_MODE_CMD)
++				return false;
++	}
++
++	return true;
++}
++
+ static int _dpu_kms_initialize_dsi(struct drm_device *dev,
+ 				    struct msm_drm_private *priv,
+ 				    struct dpu_kms *dpu_kms)
+@@ -957,6 +988,7 @@ static const struct msm_kms_funcs kms_funcs = {
+ 	.prepare_commit  = dpu_kms_prepare_commit,
+ 	.flush_commit    = dpu_kms_flush_commit,
+ 	.wait_flush      = dpu_kms_wait_flush,
++	.flush_wait_optional = dpu_kms_flush_wait_optional,
+ 	.complete_commit = dpu_kms_complete_commit,
+ 	.enable_vblank   = dpu_kms_enable_vblank,
+ 	.disable_vblank  = dpu_kms_disable_vblank,
+diff --git a/drivers/gpu/drm/msm/msm_atomic.c b/drivers/gpu/drm/msm/msm_atomic.c
+index 1686fbb61..4bf7e4e7b 100644
+--- a/drivers/gpu/drm/msm/msm_atomic.c
++++ b/drivers/gpu/drm/msm/msm_atomic.c
+@@ -185,9 +185,17 @@ void msm_atomic_commit_tail(struct drm_atomic_state *state)
+ 	struct msm_drm_private *priv = dev->dev_private;
+ 	struct msm_kms *kms = priv->kms;
+ 	struct drm_crtc *async_crtc = NULL;
++	struct drm_crtc_state *crtc_state;
++	struct drm_crtc *crtc;
+ 	unsigned crtc_mask = get_crtc_mask(state);
+ 	bool async = kms->funcs->vsync_time &&
+ 			can_do_async(state, &async_crtc);
++	bool modeset = false;
++	int i;
++
++	for_each_new_crtc_in_state(state, crtc, crtc_state, i)
++		if (drm_atomic_crtc_needs_modeset(crtc_state))
++			modeset = true;
+ 
+ 	trace_msm_atomic_commit_tail_start(async, crtc_mask);
+ 
+@@ -268,11 +276,18 @@ void msm_atomic_commit_tail(struct drm_atomic_state *state)
+ 	kms->funcs->flush_commit(kms, crtc_mask);
+ 	unlock_crtcs(kms, crtc_mask);
+ 	/*
+-	 * Wait for flush to complete:
++	 * Wait for flush to complete, unless the backend says the next
++	 * commit's own waits are enough (command mode panels): then hw_done
++	 * comes now, so the next commit can be waiting for this frame's end
++	 * instead of for this thread to wake up after it, and the page flip
++	 * event goes out as soon as the frame is kicked off.
+ 	 */
+-	trace_msm_atomic_wait_flush_start(crtc_mask);
+-	kms->funcs->wait_flush(kms, crtc_mask);
+-	trace_msm_atomic_wait_flush_finish(crtc_mask);
++	if (modeset || !kms->funcs->flush_wait_optional ||
++	    !kms->funcs->flush_wait_optional(kms, crtc_mask)) {
++		trace_msm_atomic_wait_flush_start(crtc_mask);
++		kms->funcs->wait_flush(kms, crtc_mask);
++		trace_msm_atomic_wait_flush_finish(crtc_mask);
++	}
+ 
+ 	vblank_put(kms, crtc_mask);
+ 
+diff --git a/drivers/gpu/drm/msm/msm_kms.h b/drivers/gpu/drm/msm/msm_kms.h
+index f8ed75889..ac590219d 100644
+--- a/drivers/gpu/drm/msm/msm_kms.h
++++ b/drivers/gpu/drm/msm/msm_kms.h
+@@ -89,6 +89,17 @@ struct msm_kms_funcs {
+ 	 */
+ 	void (*wait_flush)(struct msm_kms *kms, unsigned crtc_mask);
+ 
++	/**
++	 * Optional.  Return true if the ->wait_flush() that follows
++	 * ->flush_commit() may be left out for these crtcs, because the
++	 * backend itself waits for the frame in flight to finish before it
++	 * programs or kicks off the hardware again, and the framebuffers the
++	 * commit releases are no longer read once ->flush_commit() returned
++	 * (command mode panels).  Only asked for commits without a modeset;
++	 * the ->wait_flush() before ->prepare_commit() always runs.
++	 */
++	bool (*flush_wait_optional)(struct msm_kms *kms, unsigned crtc_mask);
++
+ 	/**
+ 	 * Clean up after commit is completed.  This is called after
+ 	 * ->wait_flush(), to give the backend a chance to do any
+-- 
+2.53.0
+
