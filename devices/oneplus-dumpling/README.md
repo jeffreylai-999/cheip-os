@@ -65,7 +65,7 @@ tools read.
 | USB-C headphones | Missing | No USB sound driver, no USB host mode |
 | Mobile data | Not usable | `ipa` is blacklisted. With patches 0017 and 0018 it connects and stays up, but about half the pings are lost |
 | Calls, SMS | Untested | Calls also need sound |
-| Camera | Missing | Patches drafted and compiled, never run on the phone |
+| Camera | In testing | Test kernels only: the front camera clock runs at 24 MHz and the IMX371 sensor answers its chip id (0x0371); no picture yet |
 | Deep sleep | In testing | s2idle only, nothing starts it yet. With the display driver and the shell running, six 60 s sleeps woken by the RTC alarm and one woken by the power key pass (needs patch 0019) |
 | Fingerprint | Missing | No open driver |
 
@@ -95,6 +95,10 @@ was loaded.
 
 - The camera clock driver leaves out a divider setting, so a sensor would get
   about 300 MHz instead of 24 MHz. Fix and check this before powering a sensor.
+  On a test kernel the fixed divider alone still did not give 24 MHz; taking
+  the clock from GPLL0 (always on) did, read back from the registers.
+- With that clock and the sensor's supplies from the device tree (not left
+  on), the IMX371 answered its chip id. Capturing a frame is the next step.
 - The 6.1 camera driver (`camss`) does not know this chip. The plan is to port
   that support to 6.1, front camera (IMX371) first, not to move the whole phone
   to a newer kernel.
