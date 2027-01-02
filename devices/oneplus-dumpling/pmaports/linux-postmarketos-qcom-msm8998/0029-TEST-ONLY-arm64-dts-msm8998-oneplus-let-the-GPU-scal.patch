@@ -1,0 +1,40 @@
+From 5d3eb2c2353dfc6b2062f2aaf3398b8045276159 Mon Sep 17 00:00:00 2001
+From: jeffreylai-999 <jeffreylai-999@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 10:09:30 +0800
+Subject: [PATCH] TEST ONLY: arm64: dts: msm8998-oneplus: let the GPU scale
+ between 257, 342 and 414 MHz
+
+VDD_GFX stays at 988 mV (no GPU CPR), which is above the OnePlus kernel
+ceilings for all three levels (772, 772 and 880 mV). VDDMX stays at SVS,
+which covers 180-414 MHz. The GFX mem-acc bit reads 0 on the phone,
+the setting used from 414 MHz up. Higher levels stay deleted.
+---
+ arch/arm64/boot/dts/qcom/msm8998-oneplus-common.dtsi | 9 ++++-----
+ 1 file changed, 4 insertions(+), 5 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/msm8998-oneplus-common.dtsi b/arch/arm64/boot/dts/qcom/msm8998-oneplus-common.dtsi
+index 75feccd6c..476251d07 100644
+--- a/arch/arm64/boot/dts/qcom/msm8998-oneplus-common.dtsi
++++ b/arch/arm64/boot/dts/qcom/msm8998-oneplus-common.dtsi
+@@ -778,17 +778,16 @@ zap-shader {
+ 
+ 	/*
+ 	 * GPU CPR is not supported, so VDD_GFX (pm8005_s1) stays at 988 mV.
+-	 * The OnePlus kernel's ceiling for 342 MHz is 772 mV, so this rail
+-	 * voltage is enough and is not changed here. A single OPP is kept on
+-	 * purpose: the GPU PLL is never reprogrammed while rendering.
++	 * The OnePlus kernel's ceilings are 772 mV for 257 and 342 MHz and
++	 * 880 mV for 414 MHz, so this rail voltage is enough for all three and
++	 * is not changed here. TEST ONLY: devfreq may now move between them
++	 * while rendering; limit it with min_freq/max_freq in sysfs.
+ 	 */
+ 	opp-table {
+ 		/delete-node/ opp-710000097;
+ 		/delete-node/ opp-670000048;
+ 		/delete-node/ opp-596000097;
+ 		/delete-node/ opp-515000097;
+-		/delete-node/ opp-414000000;
+-		/delete-node/ opp-257000000;
+ 	};
+ };
+ 

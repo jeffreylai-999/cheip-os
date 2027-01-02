@@ -1,0 +1,85 @@
+From 4ba91007d655d09a68d7c79502a6c7f0620ebfd1 Mon Sep 17 00:00:00 2001
+From: jeffreylai-999 <jeffreylai-999@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 13:37:44 +0800
+Subject: [PATCH] soc: qcom: cpr3: do not oops when debug_info is read on CPRh
+
+On CPRh (MSM8998) the OSM hardware picks the corner and thread->corner
+stays NULL, so reading /sys/kernel/debug/qcom_cpr3/threadN dereferenced
+a NULL pointer (Oops at cpr3_debug_info_show+0x210, address 0xc, seen on
+a OnePlus 5T). Skip the requested voltage and target quotient when there
+is no current corner.
+
+The function also read the TARGET_QUOT and RESULT registers with the
+loop counter left over from the fuse corner loop, and printed the last
+corner's freq for every fuse corner. Use the thread's hardware id and
+the fuse corner's max_freq instead.
+
+Tested on a OnePlus 5T: only compiled, not yet run.
+---
+ drivers/soc/qcom/cpr3.c | 27 ++++++++++++++++++---------
+ 1 file changed, 18 insertions(+), 9 deletions(-)
+
+diff --git a/drivers/soc/qcom/cpr3.c b/drivers/soc/qcom/cpr3.c
+index 4b6419a81..687de2ff8 100644
+--- a/drivers/soc/qcom/cpr3.c
++++ b/drivers/soc/qcom/cpr3.c
+@@ -2490,6 +2490,7 @@ static int cpr3_debug_info_show(struct seq_file *s, void *unused)
+ 	struct cpr_thread *thread = s->private;
+ 	struct corner *corner = thread->corners;
+ 	struct fuse_corner *fuse = thread->fuse_corners;
++	unsigned int tid = thread->desc->hw_tid;
+ 	unsigned int i;
+ 
+ 	const struct {
+@@ -2546,15 +2547,23 @@ static int cpr3_debug_info_show(struct seq_file *s, void *unused)
+ 	for (i = 0; i < thread->desc->num_fuse_corners; i++, fuse++)
+ 		seq_printf(s, "fuse %d - uV=[%d %d %d] quot=%d freq=%lu\n",
+ 			   i, fuse->min_uV, fuse->uV, fuse->max_uV,
+-			   fuse->quot, corner->freq);
++			   fuse->quot, fuse->max_freq);
+ 
+-	seq_printf(s, "requested voltage: %d uV\n", thread->corner->last_uV);
+-
+-	ro_sel = corner->fuse_corner->ring_osc_idx;
+-	quot = cpr_read(thread, CPR3_REG_TARGET_QUOT(i, ro_sel));
+-	seq_printf(s, "quot_target (%u) = %#02X\n", ro_sel, quot);
++	/*
++	 * On CPRh the OSM hardware picks the corner, so thread->corner stays
++	 * NULL: reading this file used to oops there.
++	 */
++	if (thread->corner) {
++		seq_printf(s, "requested voltage: %d uV\n",
++			   thread->corner->last_uV);
++		ro_sel = thread->corner->fuse_corner->ring_osc_idx;
++		quot = cpr_read(thread, CPR3_REG_TARGET_QUOT(tid, ro_sel));
++		seq_printf(s, "quot_target (%u) = %#02X\n", ro_sel, quot);
++	} else {
++		seq_puts(s, "requested voltage: none (the hardware picks the corner)\n");
++	}
+ 
+-	reg = cpr_read(thread, CPR3_REG_RESULT0(i));
++	reg = cpr_read(thread, CPR3_REG_RESULT0(tid));
+ 	seq_printf(s, "cpr_result_0 = %#02X\n  [", reg);
+ 	for (i = 0; i < ARRAY_SIZE(result0_fields); i++)
+ 		seq_printf(s, "%s%s = %u",
+@@ -2563,7 +2572,7 @@ static int cpr3_debug_info_show(struct seq_file *s, void *unused)
+ 			   (reg >> result0_fields[i].shift) &
+ 				result0_fields[i].mask);
+ 	seq_puts(s, "]\n");
+-	reg = cpr_read(thread, CPR3_REG_RESULT1(i));
++	reg = cpr_read(thread, CPR3_REG_RESULT1(tid));
+ 	seq_printf(s, "cpr_result_1 = %#02X\n  [", reg);
+ 	for (i = 0; i < ARRAY_SIZE(result1_fields); i++)
+ 		seq_printf(s, "%s%s = %u",
+@@ -2572,7 +2581,7 @@ static int cpr3_debug_info_show(struct seq_file *s, void *unused)
+ 			   (reg >> result1_fields[i].shift) &
+ 				result1_fields[i].mask);
+ 	seq_puts(s, "]\n");
+-	reg = cpr_read(thread, CPR3_REG_RESULT2(i));
++	reg = cpr_read(thread, CPR3_REG_RESULT2(tid));
+ 	seq_printf(s, "cpr_result_2 = %#02X\n  [", reg);
+ 	for (i = 0; i < ARRAY_SIZE(result2_fields); i++)
+ 		seq_printf(s, "%s%s = %u",
+-- 
+2.53.0
+

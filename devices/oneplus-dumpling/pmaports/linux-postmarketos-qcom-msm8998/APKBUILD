@@ -3,7 +3,7 @@
 _flavor="postmarketos-qcom-msm8998"
 pkgname=linux-$_flavor
 pkgver=6.1.0
-pkgrel=101
+pkgrel=102
 _commit="b9550ca03daff5fd7664d10a045bd4ab073f81d4"
 pkgdesc="Mainline 6.1 kernel fork for MSM8998 devices"
 arch="aarch64"
@@ -55,6 +55,8 @@ source="
 	0025-soc-qcom-cpr3-use-the-OnePlus-5-5T-Silver-margins-on.patch
 	0026-soc-qcom-cpr3-interpolate-from-the-unclamped-fuse-vo.patch
 	0027-arm64-dts-msm8998-oneplus-cap-Gold-at-2208-MHz-and-a.patch
+	0028-soc-qcom-cpr3-do-not-oops-when-debug_info-is-read-on.patch
+	0029-TEST-ONLY-arm64-dts-msm8998-oneplus-let-the-GPU-scal.patch
 "
 builddir="$srcdir/linux-$_commit"
 
