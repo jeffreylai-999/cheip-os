@@ -1,0 +1,134 @@
+From 9121ec357f593cd437aff3c43be2276768ce7699 Mon Sep 17 00:00:00 2001
+From: jeffreylai-999 <jeffreylai-999@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 15:37:50 +0800
+Subject: [PATCH] drm/msm/dpu: cmd mode: send the page flip event at the read
+ pointer
+
+On a command-mode panel the page flip event went out only at the end of
+the DSI transfer (pp_done). The OnePlus 5T's s6e3fc1 panel transfer takes
+most of a 16.7 ms TE slot, so a client that waits for the event before it
+draws the next frame misses every second TE: the Cheip OS shell measured
+a steady 34 ms between frames, whatever the CPU and GPU clocks.
+
+The read pointer interrupt marks the start of the transfer of the frame
+that was kicked off, so the previous framebuffer is no longer read, which
+is what the page flip event means. Send it there, when a kickoff is in
+flight; dpu_crtc_complete_commit() then finds no event left. A bare TE
+with no kickoff does not send it.
+
+Same idea as the Pixel 2 (taimen) patch by Giuseppe Maggio for 7.2,
+rewritten for the 6.1 frame event code.
+
+Tested on a OnePlus 5T: only compiled, not yet run.
+---
+ drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c           | 14 ++++++++++++++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.h           |  2 ++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c        | 11 +++++++++++
+ drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.h        |  7 +++++++
+ .../gpu/drm/msm/disp/dpu1/dpu_encoder_phys_cmd.c   | 12 ++++++++++++
+ 5 files changed, 46 insertions(+)
+
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
+index 13ce32128..517277676 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
+@@ -576,6 +576,20 @@ enum dpu_intf_mode dpu_crtc_get_intf_mode(struct drm_crtc *crtc)
+ 	return INTF_MODE_NONE;
+ }
+ 
++/**
++ * dpu_crtc_frame_started - the panel has started reading the new frame
++ * @crtc: Pointer to drm crtc structure
++ *
++ * Command mode only: called from the read pointer interrupt once a kickoff
++ * is in flight. The previous framebuffer is no longer read, so the pending
++ * page flip event can go out now instead of at the end of the transfer.
++ * dpu_crtc_complete_commit() finds no event left and does nothing.
++ */
++void dpu_crtc_frame_started(struct drm_crtc *crtc)
++{
++	_dpu_crtc_complete_flip(crtc);
++}
++
+ void dpu_crtc_vblank_callback(struct drm_crtc *crtc)
+ {
+ 	struct dpu_crtc *dpu_crtc = to_dpu_crtc(crtc);
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.h
+index 539b68b16..dc6464183 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.h
+@@ -252,6 +252,8 @@ int dpu_crtc_vblank(struct drm_crtc *crtc, bool en);
+  */
+ void dpu_crtc_vblank_callback(struct drm_crtc *crtc);
+ 
++void dpu_crtc_frame_started(struct drm_crtc *crtc);
++
+ /**
+  * dpu_crtc_commit_kickoff - trigger kickoff of the commit for this crtc
+  * @crtc: Pointer to drm crtc object
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
+index 9c6817b5a..3f3b77ea7 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
+@@ -1306,6 +1306,17 @@ static void dpu_encoder_vblank_callback(struct drm_encoder *drm_enc,
+ 	DPU_ATRACE_END("encoder_vblank_callback");
+ }
+ 
++void dpu_encoder_frame_started(struct drm_encoder *drm_enc)
++{
++	struct dpu_encoder_virt *dpu_enc = to_dpu_encoder_virt(drm_enc);
++	unsigned long lock_flags;
++
++	spin_lock_irqsave(&dpu_enc->enc_spinlock, lock_flags);
++	if (dpu_enc->crtc)
++		dpu_crtc_frame_started(dpu_enc->crtc);
++	spin_unlock_irqrestore(&dpu_enc->enc_spinlock, lock_flags);
++}
++
+ static void dpu_encoder_underrun_callback(struct drm_encoder *drm_enc,
+ 		struct dpu_encoder_phys *phy_enc)
+ {
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.h
+index 9e7236ef3..85298d785 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.h
+@@ -76,6 +76,13 @@ void dpu_encoder_register_frame_event_callback(struct drm_encoder *encoder,
+  */
+ void dpu_encoder_prepare_for_kickoff(struct drm_encoder *encoder);
+ 
++/**
++ * dpu_encoder_frame_started - command mode: the panel started reading the
++ *	frame of the kickoff in flight; sends the pending page flip event
++ * @encoder:	encoder pointer
++ */
++void dpu_encoder_frame_started(struct drm_encoder *encoder);
++
+ /**
+  * dpu_encoder_trigger_kickoff_pending - Clear the flush bits from previous
+  *        kickoff and trigger the ctl prepare progress for command mode display.
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_cmd.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_cmd.c
+index ae28b2b93..5075da0d5 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_cmd.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_cmd.c
+@@ -115,6 +115,18 @@ static void dpu_encoder_phys_cmd_pp_rd_ptr_irq(void *arg, int irq_idx)
+ 		phys_enc->parent_ops->handle_vblank_virt(phys_enc->parent,
+ 			phys_enc);
+ 
++	/*
++	 * The read pointer has started this frame's transfer, so the previous
++	 * framebuffer is no longer read: send the page flip event now, not at
++	 * the end of the transfer (pp_done). A transfer of about 15 ms in a
++	 * 16.7 ms TE slot with the event at its end makes userspace miss every
++	 * second TE, which locks the screen to half the panel rate.
++	 * Only with a kickoff in flight: the read pointer also ticks on a bare
++	 * TE, and the buffer on screen must not be released then.
++	 */
++	if (atomic_read(&phys_enc->pending_kickoff_cnt))
++		dpu_encoder_frame_started(phys_enc->parent);
++
+ 	atomic_add_unless(&cmd_enc->pending_vblank_cnt, -1, 0);
+ 	wake_up_all(&cmd_enc->pending_vblank_wq);
+ 	DPU_ATRACE_END("rd_ptr_irq");
+-- 
+2.53.0
+
