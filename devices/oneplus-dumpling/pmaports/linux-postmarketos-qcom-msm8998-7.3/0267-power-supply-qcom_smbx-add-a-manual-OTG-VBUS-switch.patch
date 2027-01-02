@@ -1,0 +1,116 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jeffreylai-999 <jeffreylai-999@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 17:33:45 +0800
+Subject: [PATCH] power: supply: qcom_smbx: add a manual OTG VBUS switch
+
+From the Xiaomi Mi 6 mainline patches (tangshui9527/sagit-mainline 0009).
+OTG VBUS is off at start and on removal, and is only turned on by writing
+1 to otg_vbus in sysfs.
+
+Only compiled, not run on a OnePlus 5T.
+---
+ drivers/power/supply/qcom_smbx.c | 57 ++++++++++++++++++++++++++++++++
+ 1 file changed, 57 insertions(+)
+
+diff --git a/drivers/power/supply/qcom_smbx.c b/drivers/power/supply/qcom_smbx.c
+index 636560d07..f4a4887e7 100644
+--- a/drivers/power/supply/qcom_smbx.c
++++ b/drivers/power/supply/qcom_smbx.c
+@@ -101,6 +101,9 @@
+ #define USBIN_LT_3P6V_RT_STS_BIT			BIT(1)
+ #define USBIN_COLLAPSE_RT_STS_BIT			BIT(0)
+ 
++#define CMD_OTG						0x140
++#define OTG_EN_BIT					BIT(0)
++
+ #define OTG_CFG						0x153
+ #define OTG_RESERVED_MASK				GENMASK(7, 6)
+ #define DIS_OTG_ON_TLIM_BIT				BIT(5)
+@@ -870,6 +873,7 @@ static const struct smb_init_register smb_init_seq[] = {
+ 	  .val = 0 },
+ 	/* Configure VBUS for software control */
+ 	{ .addr = OTG_CFG, .mask = OTG_EN_SRC_CFG_BIT, .val = 0 },
++	{ .addr = CMD_OTG, .mask = OTG_EN_BIT, .val = 0 },
+ 	/*
+ 	 * Use VBAT to determine the recharge threshold when battery is full
+ 	 * rather than the state of charge.
+@@ -1010,6 +1014,13 @@ static int smb_init_irq(struct smb_chip *chip, int *irq, const char *name,
+ 	return 0;
+ }
+ 
++static void smb_disable_otg_vbus(void *data)
++{
++	struct smb_chip *chip = data;
++
++	regmap_update_bits(chip->regmap, chip->base + CMD_OTG, OTG_EN_BIT, 0);
++}
++
+ static int smb_probe(struct platform_device *pdev)
+ {
+ 	struct power_supply_config supply_config = {};
+@@ -1150,12 +1161,57 @@ static int smb_probe(struct platform_device *pdev)
+ 
+ 	platform_set_drvdata(pdev, chip);
+ 
++	rc = devm_add_action_or_reset(chip->dev, smb_disable_otg_vbus, chip);
++	if (rc)
++		return rc;
++
+ 	/* Initialise charger state */
+ 	schedule_delayed_work(&chip->status_change_work, 0);
+ 
+ 	return 0;
+ }
+ 
++static ssize_t otg_vbus_show(struct device *dev, struct device_attribute *attr,
++			     char *buf)
++{
++	struct smb_chip *chip = dev_get_drvdata(dev);
++	unsigned int val;
++	int rc;
++
++	rc = regmap_read(chip->regmap, chip->base + CMD_OTG, &val);
++	if (rc < 0)
++		return rc;
++
++	return sysfs_emit(buf, "%u\n", !!(val & OTG_EN_BIT));
++}
++
++static ssize_t otg_vbus_store(struct device *dev, struct device_attribute *attr,
++			      const char *buf, size_t count)
++{
++	struct smb_chip *chip = dev_get_drvdata(dev);
++	bool enable;
++	int rc;
++
++	rc = kstrtobool(buf, &enable);
++	if (rc < 0)
++		return rc;
++
++	rc = regmap_update_bits(chip->regmap, chip->base + CMD_OTG,
++				OTG_EN_BIT, enable ? OTG_EN_BIT : 0);
++	if (rc < 0)
++		return rc;
++
++	return count;
++}
++
++static DEVICE_ATTR_RW(otg_vbus);
++
++static struct attribute *smb_attrs[] = {
++	&dev_attr_otg_vbus.attr,
++	NULL,
++};
++ATTRIBUTE_GROUPS(smb);
++
+ static const struct of_device_id smb_match_id_table[] = {
+ 	{ .compatible = "qcom,pmi8998-charger", .data = "pmi8998" },
+ 	{ .compatible = "qcom,pm660-charger", .data = "pm660" },
+@@ -1168,6 +1224,7 @@ static struct platform_driver qcom_spmi_smb = {
+ 	.driver = {
+ 		.name = "qcom-smbx-charger",
+ 		.of_match_table = smb_match_id_table,
++		.dev_groups = smb_groups,
+ 		},
+ };
+ 

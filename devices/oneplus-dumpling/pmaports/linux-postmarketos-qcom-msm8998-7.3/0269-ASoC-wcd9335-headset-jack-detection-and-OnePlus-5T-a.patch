@@ -1,0 +1,454 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jeffreylai-999 <jeffreylai-999@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 17:34:59 +0800
+Subject: [PATCH] ASoC: wcd9335: headset jack detection, and OnePlus 5T audio
+ fixes
+
+- Port the MBHC jack detection from the 6.1 msm8998 tree, armed for an
+  insertion at start so that a plug already in at boot is seen.
+- msm8998: stream_prepared[] and sruntime[] are indexed by the AFE port
+  id. QUATERNARY_MI2S_RX (22) is past their 14 entries.
+- dts: the codec reset line is active low. The 6.1 driver wrote the raw
+  level and ignored the flag; this driver uses a gpiod, so with
+  GPIO_ACTIVE_HIGH the codec was left in reset.
+
+Only compiled, not run on a OnePlus 5T on this kernel.
+---
+ .../bindings/sound/qcom,wcd9335.yaml          |  10 +
+ .../boot/dts/qcom/msm8998-oneplus-common.dtsi |   2 +-
+ sound/soc/codecs/wcd9335.c                    | 282 ++++++++++++++++++
+ sound/soc/codecs/wcd9335.h                    |   1 +
+ sound/soc/qcom/msm8998.c                      |   5 +-
+ 5 files changed, 297 insertions(+), 3 deletions(-)
+
+diff --git a/Documentation/devicetree/bindings/sound/qcom,wcd9335.yaml b/Documentation/devicetree/bindings/sound/qcom,wcd9335.yaml
+index 34f8fe4da..7b432e023 100644
+--- a/Documentation/devicetree/bindings/sound/qcom,wcd9335.yaml
++++ b/Documentation/devicetree/bindings/sound/qcom,wcd9335.yaml
+@@ -52,6 +52,14 @@ properties:
+   '#sound-dai-cells':
+     const: 1
+ 
++  qcom,gnd-jack-type-normally-open:
++    description: The ground switch of the headset jack is normally open
++    type: boolean
++
++  qcom,hphl-jack-type-normally-open:
++    description: The HPHL switch of the headset jack is normally open
++    type: boolean
++
+   vdd-buck-supply:
+     description: 1.8V buck supply
+ 
+@@ -109,6 +117,8 @@ allOf:
+         reset-gpios: false
+         slim-ifc-dev: false
+         '#sound-dai-cells': false
++        qcom,gnd-jack-type-normally-open: false
++        qcom,hphl-jack-type-normally-open: false
+         vdd-buck-supply: false
+         vdd-buck-sido-supply: false
+         vdd-io-supply: false
+diff --git a/arch/arm64/boot/dts/qcom/msm8998-oneplus-common.dtsi b/arch/arm64/boot/dts/qcom/msm8998-oneplus-common.dtsi
+index c23fcb6a3..7db2b31d9 100644
+--- a/arch/arm64/boot/dts/qcom/msm8998-oneplus-common.dtsi
++++ b/arch/arm64/boot/dts/qcom/msm8998-oneplus-common.dtsi
+@@ -864,7 +864,7 @@ wcd9335: codec@1,0 {
+ 		interrupt-controller;
+ 		#interrupt-cells = <1>;
+ 
+-		reset-gpios = <&tlmm 64 GPIO_ACTIVE_HIGH>;
++		reset-gpios = <&tlmm 64 GPIO_ACTIVE_LOW>;
+ 		slim-ifc-dev = <&tasha_ifd>;
+ 
+ 		vdd-buck-supply = <&vreg_s4a_1p8>;
+diff --git a/sound/soc/codecs/wcd9335.c b/sound/soc/codecs/wcd9335.c
+index 20f84dcf8..d088ae15b 100644
+--- a/sound/soc/codecs/wcd9335.c
++++ b/sound/soc/codecs/wcd9335.c
+@@ -12,8 +12,10 @@
+ #include <linux/regulator/consumer.h>
+ #include <linux/clk.h>
+ #include <linux/delay.h>
++#include <linux/mutex.h>
+ #include <linux/kernel.h>
+ #include <linux/slimbus.h>
++#include <sound/jack.h>
+ #include <sound/soc.h>
+ #include <sound/pcm_params.h>
+ #include <sound/soc-dapm.h>
+@@ -89,6 +91,13 @@
+ #define WCD9335_DEC_PWR_LVL_HP 0x04
+ #define WCD9335_DEC_PWR_LVL_DF 0x00
+ 
++#define WCD9335_MBHC_MAX_BUTTONS	8
++
++#define WCD9335_JACK_BTN_MASK	(SND_JACK_BTN_0 | SND_JACK_BTN_1 | \
++				 SND_JACK_BTN_2 | SND_JACK_BTN_3 | \
++				 SND_JACK_BTN_4)
++#define WCD9335_JACK_HS_MASK	(SND_JACK_HEADPHONE | SND_JACK_HEADSET)
++
+ #define WCD9335_SLIM_RX_CH(p) \
+ 	{.port = p + WCD9335_RX_START, .shift = p,}
+ 
+@@ -312,6 +321,17 @@ struct wcd9335_codec {
+ 	u32 num_rx_port;
+ 	u32 num_tx_port;
+ 
++	struct snd_soc_jack *jack;
++	/* protects jack and the plug state below */
++	struct mutex jack_lock;
++	/* last plug state seen by the MBHC, reported again by set_jack */
++	int hs_status;
++	int accessory_type;
++	bool detect_accessory_type;
++	bool mbhc_btn0_released;
++	bool hphl_jack_type_normally_open;
++	bool gnd_jack_type_normally_open;
++
+ 	enum wcd9335_sido_voltage sido_voltage;
+ 
+ 	struct wcd_slim_codec_dai_data dai[NUM_CODEC_DAIS];
+@@ -3909,6 +3929,130 @@ static int wcd9335_codec_enable_ear_pa(struct snd_soc_dapm_widget *w,
+ 	return 0;
+ }
+ 
++static irqreturn_t wcd9335_mbhc_sw_irq(int irq, void *data)
++{
++	struct wcd9335_codec *wcd = data;
++	struct snd_soc_component *component = wcd->component;
++	bool ins = false;
++
++	mutex_lock(&wcd->jack_lock);
++
++	if (snd_soc_component_read(component, WCD9335_ANA_MBHC_MECH) &
++			WCD9335_MBHC_MECH_DETECT_TYPE_MASK)
++		ins = true;
++
++	/* Set the detection type appropriately */
++	snd_soc_component_update_bits(component, WCD9335_ANA_MBHC_MECH,
++			    WCD9335_MBHC_MECH_DETECT_TYPE_MASK,
++			    (!ins << WCD9335_MBHC_MECH_DETECT_TYPE_SHIFT));
++
++	if (ins) { /* hs insertion */
++		u32 btndet_curr_src;
++
++		/*
++		 * If no micbias is enabled, then enable 100uA internal
++		 * current source for Button detection
++		 */
++		if (snd_soc_component_read(component, WCD9335_ANA_MICB2) &
++						WCD9335_ANA_MICB2_ENABLE)
++			btndet_curr_src = WCD9335_ANA_MBHC_BD_ISRC_OFF;
++		else
++			btndet_curr_src = WCD9335_ANA_MBHC_BD_ISRC_100UA;
++
++		snd_soc_component_update_bits(component,
++					WCD9335_ANA_MBHC_ELECT,
++					WCD9335_ANA_MBHC_BD_ISRC_CTL_MASK,
++					btndet_curr_src);
++
++		/*
++		 * if only a btn0 press event is receive just before
++		 * insert event then its a 3 pole headphone else if
++		 * both press and release event received then its
++		 * a headset.
++		 */
++		if (wcd->mbhc_btn0_released)
++			wcd->accessory_type = SND_JACK_HEADSET;
++		else
++			wcd->accessory_type = SND_JACK_HEADPHONE;
++
++		wcd->hs_status = wcd->accessory_type;
++		wcd->detect_accessory_type = false;
++
++	} else { /* removal */
++		wcd->hs_status = 0;
++		wcd->detect_accessory_type = true;
++		wcd->mbhc_btn0_released = false;
++	}
++
++	/* wcd->jack is still NULL if this runs before the card set it */
++	snd_soc_jack_report(wcd->jack, wcd->hs_status, WCD9335_JACK_HS_MASK);
++
++	mutex_unlock(&wcd->jack_lock);
++
++	return IRQ_HANDLED;
++}
++
++static irqreturn_t wcd9335_mbhc_btn_press_irq(int irq, void *data)
++{
++	struct wcd9335_codec *wcd = data;
++	struct snd_soc_component *comp = wcd->component;
++	u32 btn_result, result;
++
++	/* do not handle any button events for headset without buttons */
++	if (wcd->accessory_type == SND_JACK_HEADPHONE)
++		return IRQ_HANDLED;
++
++	result = snd_soc_component_read(comp, WCD9335_ANA_MBHC_RESULT_3);
++	btn_result = result & WCD9335_MBHC_BTN_RESULT_MASK;
++
++	switch (btn_result) {
++	case 0x4:
++		snd_soc_jack_report(wcd->jack, SND_JACK_BTN_4, WCD9335_JACK_BTN_MASK);
++		break;
++	case 0x3:
++		snd_soc_jack_report(wcd->jack, SND_JACK_BTN_3, WCD9335_JACK_BTN_MASK);
++		break;
++	case 0x2:
++		snd_soc_jack_report(wcd->jack, SND_JACK_BTN_2, WCD9335_JACK_BTN_MASK);
++		break;
++	case 0x1:
++		snd_soc_jack_report(wcd->jack, SND_JACK_BTN_1, WCD9335_JACK_BTN_MASK);
++		break;
++	case 0x0:
++		/* handle BTN_0 specially for type detection */
++		if (!wcd->detect_accessory_type)
++			snd_soc_jack_report(wcd->jack,
++					    SND_JACK_BTN_0, WCD9335_JACK_BTN_MASK);
++		break;
++	default:
++		dev_err(comp->dev,
++			"Unexpected button press result (%x)", btn_result);
++		break;
++	}
++
++	return IRQ_HANDLED;
++}
++
++static irqreturn_t wcd9335_mbhc_bt_rel_irq(int irq, void *data)
++{
++	struct wcd9335_codec *wcd = data;
++
++	if (wcd->detect_accessory_type) {
++		u32 result = snd_soc_component_read(wcd->component,
++						WCD9335_ANA_MBHC_RESULT_3);
++
++		/* check if its BTN0 thats released */
++		if (!(result & WCD9335_MBHC_BTN_RESULT_MASK))
++			wcd->mbhc_btn0_released = true;
++
++	} else {
++		if (wcd->accessory_type != SND_JACK_HEADPHONE)
++			snd_soc_jack_report(wcd->jack, 0, WCD9335_JACK_BTN_MASK);
++	}
++
++	return IRQ_HANDLED;
++}
++
+ static irqreturn_t wcd9335_slimbus_irq(int irq, void *data)
+ {
+ 	struct wcd9335_codec *wcd = data;
+@@ -3983,11 +4127,95 @@ static irqreturn_t wcd9335_slimbus_irq(int irq, void *data)
+ 	return ret;
+ }
+ 
++static void wcd9335_mbhc_initialise(struct wcd9335_codec *wcd)
++{
++	struct snd_soc_component *comp = wcd->component;
++	u32 plug_type = 0;
++	int i;
++
++	snd_soc_component_update_bits(comp, WCD9335_MBHC_PLUG_DETECT_CTL,
++			WCD9335_MBHC_HSDET_PULLUP_CTL_MASK,
++			WCD9335_MBHC_HSDET_PULLUP_CTL_1_2P0_UA);
++
++	if (wcd->hphl_jack_type_normally_open)
++		plug_type |= WCD9335_MBHC_HPHL_PLUG_TYPE_NO;
++
++	if (wcd->gnd_jack_type_normally_open)
++		plug_type |= WCD9335_MBHC_GND_PLUG_TYPE_NO;
++
++	/*
++	 * Arm the mechanical detection for an insertion. With DETECT_TYPE
++	 * left at 0 the FSM waits for a removal, so a plug that is already
++	 * in the jack at boot never raises an interrupt and is only seen
++	 * after it is pulled out and put back.
++	 */
++	snd_soc_component_write(wcd->component, WCD9335_ANA_MBHC_MECH,
++			plug_type |
++			WCD9335_MBHC_MECH_DETECT_TYPE_INS |
++			WCD9335_MBHC_L_DET_EN |
++			WCD9335_MBHC_HSL_PULLUP_COMP_EN |
++			WCD9335_MBHC_HPHL_100K_TO_GND_EN);
++
++	/* Insertion debounce set to 96ms */
++	snd_soc_component_write(wcd->component,
++			WCD9335_MBHC_PLUG_DETECT_CTL,
++			WCD9335_MBHC_DBNC_TIMER_INSREM_DBNC_T_96_MS|
++			WCD9335_MBHC_HSDET_PULLUP_CTL_1_2P0_UA);
++	/* Button Debounce set to 16ms */
++	snd_soc_component_update_bits(wcd->component, WCD9335_MBHC_CTL_1,
++			WCD9335_MBHC_BTN_DBNC_MASK,
++			WCD9335_MBHC_BTN_DBNC_T_16_MS);
++
++	/* enable bias distribution control */
++	snd_soc_component_update_bits(comp, WCD9335_ANA_MBHC_ELECT,
++				WCD9335_ANA_MBHC_BIAS_EN_MASK,
++				WCD9335_ANA_MBHC_BIAS_EN);
++
++	snd_soc_component_update_bits(wcd->component,
++				WCD9335_ANA_MBHC_ELECT,
++				WCD9335_ANA_MBHC_BD_ISRC_CTL_MASK,
++				WCD9335_ANA_MBHC_BD_ISRC_100UA);
++
++	/* enable MBHC clock */
++	snd_soc_component_update_bits(wcd->component, WCD9335_MBHC_CTL_1,
++			WCD9335_MBHC_CTL_RCO_EN_MASK,
++			WCD9335_MBHC_CTL_RCO_EN);
++
++	snd_soc_component_update_bits(wcd->component, WCD9335_MBHC_CTL_2,
++			WCD9335_MBHC_HS_VREF_CTL_MASK,
++			WCD9335_MBHC_HS_VREF_1P5_V);
++
++	/* No button thresholds: only the type of plug is told apart */
++	for (i = 0; i < WCD9335_MBHC_MAX_BUTTONS; i++)
++		snd_soc_component_update_bits(comp, WCD9335_ANA_MBHC_BTN0 + i,
++					      0xFC, 0);
++
++	/* Start FSM */
++	snd_soc_component_update_bits(wcd->component, WCD9335_ANA_MBHC_ELECT,
++			BIT(7), BIT(7));
++
++	wcd->mbhc_btn0_released = false;
++	wcd->detect_accessory_type = true;
++	wcd->hs_status = 0;
++}
++
+ static const struct wcd9335_irq wcd9335_irqs[] = {
+ 	{
+ 		.irq = WCD9335_IRQ_SLIMBUS,
+ 		.handler = wcd9335_slimbus_irq,
+ 		.name = "SLIM Slave",
++	}, {
++		.irq = WCD9335_IRQ_MBHC_SW_DET,
++		.handler = wcd9335_mbhc_sw_irq,
++		.name = "Headset Mech Insert Removal",
++	}, {
++		.irq = WCD9335_IRQ_MBHC_BUTTON_PRESS_DET,
++		.handler = wcd9335_mbhc_btn_press_irq,
++		.name = "Headset Button Press",
++	}, {
++		.irq = WCD9335_IRQ_MBHC_BUTTON_RELEASE_DET,
++		.handler = wcd9335_mbhc_bt_rel_irq,
++		.name = "Headset Button Release",
+ 	},
+ };
+ 
+@@ -4793,6 +5021,7 @@ static void wcd9335_codec_init(struct snd_soc_component *component)
+ 					wcd9335_codec_reg_init[i].val);
+ 
+ 	wcd9335_enable_efuse_sensing(component);
++	wcd9335_mbhc_initialise(wcd);
+ }
+ 
+ static int wcd9335_codec_probe(struct snd_soc_component *component)
+@@ -4857,10 +5086,29 @@ static int wcd9335_codec_set_sysclk(struct snd_soc_component *comp,
+ 	return clk_set_rate(wcd->mclk, freq);
+ }
+ 
++static int wcd9335_codec_set_jack(struct snd_soc_component *comp,
++				  struct snd_soc_jack *jack, void *data)
++{
++	struct wcd9335_codec *wcd = dev_get_drvdata(comp->dev);
++
++	mutex_lock(&wcd->jack_lock);
++	wcd->jack = jack;
++	/*
++	 * The MBHC starts at component probe, before the card creates the
++	 * jack. Report a plug it already found so it is not lost.
++	 */
++	if (jack && wcd->hs_status)
++		snd_soc_jack_report(jack, wcd->hs_status, WCD9335_JACK_HS_MASK);
++	mutex_unlock(&wcd->jack_lock);
++
++	return 0;
++}
++
+ static const struct snd_soc_component_driver wcd9335_component_drv = {
+ 	.probe = wcd9335_codec_probe,
+ 	.remove = wcd9335_codec_remove,
+ 	.set_sysclk = wcd9335_codec_set_sysclk,
++	.set_jack = wcd9335_codec_set_jack,
+ 	.controls = wcd9335_snd_controls,
+ 	.num_controls = ARRAY_SIZE(wcd9335_snd_controls),
+ 	.dapm_widgets = wcd9335_dapm_widgets,
+@@ -4878,6 +5126,13 @@ static int wcd9335_probe(struct wcd9335_codec *wcd)
+ 	memcpy(wcd->tx_chs, wcd9335_tx_chs, sizeof(wcd9335_tx_chs));
+ 
+ 	wcd->sido_voltage = SIDO_VOLTAGE_NOMINAL_MV;
++	mutex_init(&wcd->jack_lock);
++	wcd->hphl_jack_type_normally_open =
++		of_property_read_bool(dev->of_node,
++				      "qcom,hphl-jack-type-normally-open");
++	wcd->gnd_jack_type_normally_open =
++		of_property_read_bool(dev->of_node,
++				      "qcom,gnd-jack-type-normally-open");
+ 
+ 	return devm_snd_soc_register_component(dev, &wcd9335_component_drv,
+ 					       wcd9335_slim_dais,
+@@ -4960,6 +5215,33 @@ static const struct regmap_irq wcd9335_codec_irqs[] = {
+ 			.type_reg_mask	= BIT(0),
+ 		},
+ 	},
++	[WCD9335_IRQ_MBHC_SW_DET] = {
++		.reg_offset = 1,
++		.mask = BIT(0),
++		.type = {
++			.type_reg_offset = 1,
++			.types_supported = IRQ_TYPE_EDGE_BOTH,
++			.type_reg_mask	= BIT(0),
++		},
++	},
++	[WCD9335_IRQ_MBHC_BUTTON_PRESS_DET] = {
++		.reg_offset = 1,
++		.mask = BIT(2),
++		.type = {
++			.type_reg_offset = 1,
++			.types_supported = IRQ_TYPE_EDGE_BOTH,
++			.type_reg_mask	= BIT(2),
++		},
++	},
++	[WCD9335_IRQ_MBHC_BUTTON_RELEASE_DET] = {
++		.reg_offset = 1,
++		.mask = BIT(3),
++		.type = {
++			.type_reg_offset = 1,
++			.types_supported = IRQ_TYPE_EDGE_BOTH,
++			.type_reg_mask	= BIT(3),
++		},
++	},
+ };
+ 
+ static const unsigned int wcd9335_config_regs[] = {
+diff --git a/sound/soc/codecs/wcd9335.h b/sound/soc/codecs/wcd9335.h
+index 490fc4414..5f7122826 100644
+--- a/sound/soc/codecs/wcd9335.h
++++ b/sound/soc/codecs/wcd9335.h
+@@ -247,6 +247,7 @@
+ #define WCD9335_MBHC_GND_DET_EN_MASK		BIT(6)
+ #define WCD9335_MBHC_MECH_DETECT_TYPE_MASK	BIT(5)
+ #define WCD9335_MBHC_MECH_DETECT_TYPE_SHIFT	5
++#define WCD9335_MBHC_MECH_DETECT_TYPE_INS	BIT(5)
+ #define WCD9335_MBHC_HPHL_PLUG_TYPE_MASK	BIT(4)
+ #define WCD9335_MBHC_HPHL_PLUG_TYPE_NO		BIT(4)
+ #define WCD9335_MBHC_GND_PLUG_TYPE_MASK		BIT(3)
+diff --git a/sound/soc/qcom/msm8998.c b/sound/soc/qcom/msm8998.c
+index ffe676049..f3df3fbea 100644
+--- a/sound/soc/qcom/msm8998.c
++++ b/sound/soc/qcom/msm8998.c
+@@ -38,10 +38,11 @@
+ struct msm8998_snd_data {
+ 	struct snd_soc_jack jack;
+ 	bool jack_setup;
+-	bool stream_prepared[SLIM_MAX_RX_PORTS];
++	/* indexed by the AFE port id, which goes past the SLIMbus ports */
++	bool stream_prepared[AFE_PORT_MAX];
+ 	struct snd_soc_card *card;
+ 	uint32_t quat_tdm_clk_count;
+-	struct sdw_stream_runtime *sruntime[SLIM_MAX_RX_PORTS];
++	struct sdw_stream_runtime *sruntime[AFE_PORT_MAX];
+ };
+ 
+ static unsigned int tdm_slot_offset[8] = {0, 4, 8, 12, 16, 20, 24, 28};

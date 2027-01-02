@@ -8,7 +8,7 @@
 _flavor="postmarketos-qcom-msm8998-7.3"
 pkgname=linux-$_flavor
 pkgver=7.3.11
-pkgrel=0
+pkgrel=1
 pkgdesc="Mainline 7.3 LTS kernel for the OnePlus 5T (test)"
 arch="aarch64"
 _carch="arm64"
@@ -301,6 +301,12 @@ source="
 	0264-arm64-dts-msm8998-oneplus-dumpling-board-for-7.3.patch
 	0265-drm-panel-add-samsung-s6e3fc1.patch
 	0266-arm64-dts-msm8998-oneplus-gpu-fixed-342mhz.patch
+	0267-power-supply-qcom_smbx-add-a-manual-OTG-VBUS-switch.patch
+	0268-net-qrtr-iio-qcom_smgr-carry-over-the-OnePlus-5T-sen.patch
+	0269-ASoC-wcd9335-headset-jack-detection-and-OnePlus-5T-a.patch
+	0270-Input-add-Qualcomm-PMI8998-haptics-driver.patch
+	0271-pmdomain-qcom-cpr3-do-not-oops-when-debug_info-is-re.patch
+	0272-iio-qcom_smgr-use-the-OnePlus-5T-mounting-matrix.patch
 "
 builddir="$srcdir/linux-$pkgver"
 
@@ -332,6 +338,7 @@ prepare() {
 		--enable CONFIG_IIO_BUFFER \
 		--enable CONFIG_IIO_KFIFO_BUF \
 		--module CONFIG_IIO_QCOM_SMGR \
+		--module CONFIG_INPUT_QCOM_PMI8998_HAPTICS \
 		--enable CONFIG_SUSPEND
 	make ARCH="$_carch" olddefconfig
 }

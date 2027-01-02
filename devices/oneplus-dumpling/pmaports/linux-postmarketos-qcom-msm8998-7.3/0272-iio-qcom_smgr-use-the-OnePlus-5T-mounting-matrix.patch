@@ -1,0 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jeffreylai-999 <jeffreylai-999@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 17:35:00 +0800
+Subject: [PATCH] iio: qcom_smgr: use the OnePlus 5T mounting matrix
+
+The matrix in this tree was measured on a Pixel 2. Use the one our 6.1
+udev rule sets on the OnePlus 5T, and the same frame for the compass
+heading. The heading itself was never checked on a OnePlus 5T.
+
+Only compiled, not run on this kernel.
+---
+ drivers/iio/common/qcom_smgr/qcom_smgr.c | 12 ++++++------
+ 1 file changed, 6 insertions(+), 6 deletions(-)
+
+diff --git a/drivers/iio/common/qcom_smgr/qcom_smgr.c b/drivers/iio/common/qcom_smgr/qcom_smgr.c
+index 17a042a01..1afa657bc 100644
+--- a/drivers/iio/common/qcom_smgr/qcom_smgr.c
++++ b/drivers/iio/common/qcom_smgr/qcom_smgr.c
+@@ -448,14 +448,14 @@ static s32 qcom_smgr_atan2(s64 y, s64 x)
+  * be applied here too -- and it has to be the SAME matrix, or the compass and
+  * the screen rotation disagree about which way the phone is pointing.
+  *
+- * SMGR reports (top, right, into-the-screen), so this is the x/y swap and the
+- * z inversion of that matrix, spelled out. Both frames are right-handed and
++ * OnePlus 5T: SMGR reports (bottom, left, into-the-screen), half a turn from
++ * the Pixel 2, so all three signs are inverted after the x/y swap. Both frames are right-handed and
+  * this is a proper rotation, which the cross product below depends on.
+  */
+ static void qcom_smgr_to_iio_frame(const s32 *in, s32 *out)
+ {
+-	out[0] = in[1];
+-	out[1] = in[0];
++	out[0] = -in[1];
++	out[1] = -in[0];
+ 	out[2] = -in[2];
+ }
+ 
+@@ -891,8 +891,8 @@ static const struct iio_buffer_setup_ops qcom_smgr_buffer_ops = {
+  */
+ static const struct iio_mount_matrix qcom_smgr_iio_mount_matrix = {
+ 	.rotation = {
+-		"0", "1", "0",
+-		"1", "0", "0",
++		"0", "-1", "0",
++		"-1", "0", "0",
+ 		"0", "0", "-1"
+ 	}
+ };

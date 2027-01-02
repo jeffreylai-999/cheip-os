@@ -1,0 +1,71 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jeffreylai-999 <jeffreylai-999@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 17:33:45 +0800
+Subject: [PATCH] net: qrtr, iio: qcom_smgr: carry over the OnePlus 5T sensor
+ fixes
+
+- DEL_SERVER for a port without a device passed NULL to
+  device_unregister(), and the reference from device_find_child() leaked.
+- Cap the sample rate at 100 Hz: every sample is one report and one wakeup.
+- List the sensors in the kernel log.
+
+The bus-less endpoint check from the 6.1 patch is already in this tree.
+
+Only compiled, not run on a OnePlus 5T on this kernel.
+---
+ drivers/iio/common/qcom_smgr/qcom_smgr.c | 9 ++++++++-
+ net/qrtr/smd.c                           | 6 ++++++
+ 2 files changed, 14 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/iio/common/qcom_smgr/qcom_smgr.c b/drivers/iio/common/qcom_smgr/qcom_smgr.c
+index d1b59d2b8..17a042a01 100644
+--- a/drivers/iio/common/qcom_smgr/qcom_smgr.c
++++ b/drivers/iio/common/qcom_smgr/qcom_smgr.c
+@@ -26,6 +26,7 @@ MODULE_IMPORT_NS("QRTR");
+ 
+ #define SMGR_TICKS_PER_SECOND		32768
+ #define SMGR_REPORT_RATE_HZ		(SMGR_TICKS_PER_SECOND * 2)
++#define SMGR_SAMPLE_RATE_CAP_HZ		100
+ #define SMGR_VALUE_DECIMAL_OFFSET	16
+ 
+ /*
+@@ -256,6 +257,12 @@ static int qcom_smgr_request_buffering_item(struct qcom_smgr *smgr,
+ 		    sample_rate > sensor->data_types[data_type].max_sample_rate)
+ 			sample_rate = sensor->data_types[data_type].max_sample_rate;
+ 
++		/*
++		 * One sample per report means one wakeup of the CPU per
++		 * sample. 100 Hz is plenty for screen rotation.
++		 */
++		sample_rate = min_t(u16, sample_rate, SMGR_SAMPLE_RATE_CAP_HZ);
++
+ 		req.report_rate = sample_rate * SMGR_REPORT_RATE_HZ;
+ 
+ 		req.item_len = 1;
+@@ -1806,7 +1813,7 @@ static int qcom_smgr_probe(struct qrtr_device *qdev)
+ 			 * prox/ALS ordering was confirmed against the vendor's
+ 			 * own naming rather than assumed.
+ 			 */
+-			dev_dbg(smgr->dev,
++			dev_info(smgr->dev,
+ 				"0x%02x,%d: vendor='%s' name='%s' range=%u max_rate=%u\n",
+ 				smgr->sensors[i].id, j,
+ 				smgr->sensors[i].data_types[j].vendor,
+diff --git a/net/qrtr/smd.c b/net/qrtr/smd.c
+index 40fd32fa0..c6cf7d2dc 100644
+--- a/net/qrtr/smd.c
++++ b/net/qrtr/smd.c
+@@ -156,7 +156,13 @@ static void qcom_smd_qrtr_del_device_worker(struct work_struct *work)
+ 	struct device *dev = device_find_child(qsdev->dev, &del_server->port,
+ 					       qcom_smd_qrtr_match_device_by_port);
+ 
++	/* DEL_SERVER may name a port that never got a device */
++	if (!dev)
++		return;
++
+ 	device_unregister(dev);
++	/* drop the reference taken by device_find_child() */
++	put_device(dev);
+ }
+ 
+ static int qcom_smd_qrtr_add_device(struct qrtr_endpoint *parent, unsigned int node,
