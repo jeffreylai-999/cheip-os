@@ -1,0 +1,61 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jeffreylai-999 <jeffreylai-999@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 12:00:00 +0000
+Subject: [PATCH DRAFT - DO NOT USE] arm64: dts: qcom: msm8998-oneplus: enable
+ the speaker amplifier I2C bus only
+
+DRAFT. NOT FOR USE until the read-only check (tfa-readonly-check.sh)
+has been reviewed and the owner agrees. It does not enable the
+amplifier: the audio-codec@36 node stays disabled and
+CONFIG_SND_SOC_TFA989X stays off, so no driver writes to the chip.
+
+Enable BLSP2 QUP3 (i2c@c1b7000, pins GPIO 51/52, "i2c9" in the stock
+device tree) so /dev/i2c-N exists and the TFA98xx revision register
+(0x03) can be read once by hand. The stock OnePlus 5/5T device tree has
+only the tfa9891@36 amplifier on this bus.
+
+Replace the old guess about the supply with what the stock device tree
+says: nxp,tfa9891, reset GPIO 49 (the stock driver pulses it high then
+low, so high = in reset), interrupt GPIO 50, BOB regulator. The
+compatible is left as is because mainline has no nxp,tfa9891.
+
+UNTESTED on a phone.
+
+---
+ arch/arm64/boot/dts/qcom/msm8998-oneplus-common.dtsi | 17 +++++++++++------
+ 1 file changed, 11 insertions(+), 6 deletions(-)
+
+--- a/arch/arm64/boot/dts/qcom/msm8998-oneplus-common.dtsi
++++ b/arch/arm64/boot/dts/qcom/msm8998-oneplus-common.dtsi
+@@ -373,18 +373,23 @@
+ 	};
+ };
+ 
++/*
++ * The bus only, so the amplifier can be identified with a read-only
++ * check. The amplifier node below stays disabled.
++ */
+ &blsp2_i2c3 {
+-	status = "disabled";
++	status = "okay";
+ 
++	/*
++	 * The stock OnePlus 5/5T kernel describes this as nxp,tfa9891 with
++	 * reset on GPIO 49 (active high), interrupt on GPIO 50 and the BOB
++	 * regulator as "bob_power". Mainline tfa989x has no TFA9891 support
++	 * yet, so the node must stay disabled.
++	 */
+ 	audio-codec@36 {
+ 		compatible = "nxp,tfa9890";
+ 		reg = <0x36>;
+ 
+-		/*
+-		 * vddd-supply = <&vreg_bob>;
+-		 * vreg_l20a_2p95? 2950000->2960000 mV @ 200->800000 mA?
+-		 */
+-
+ 		sound-name-prefix = "Mono Speaker";
+ 		#sound-dai-cells = <0>;
+ 		status = "disabled";
+-- 
+2.43.0

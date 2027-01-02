@@ -3,7 +3,7 @@
 _flavor="postmarketos-qcom-msm8998"
 pkgname=linux-$_flavor
 pkgver=6.1.0
-pkgrel=99
+pkgrel=100
 _commit="b9550ca03daff5fd7664d10a045bd4ab073f81d4"
 pkgdesc="Mainline 6.1 kernel fork for MSM8998 devices"
 arch="aarch64"
@@ -79,6 +79,7 @@ source="
 	c0034-media-qcom-camss-csiphy-3ph-1-0-msm8998-write-LNn_CTRL9.patch
 	c0035-media-i2c-imx371-report-the-4656x3456-frame.patch
 	T3-TEST-ONLY-media-qcom-camss-msm8998-capture-diagnostics.patch
+	T4-TEST-ONLY-arm64-dts-msm8998-oneplus-enable-amp-i2c-bus-only.patch
 "
 builddir="$srcdir/linux-$_commit"
 
