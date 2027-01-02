@@ -1,0 +1,274 @@
+From: jeffreylai-999 <jeffreylai-999@users.noreply.github.com>
+Subject: [PATCH] OnePlus 5T fixes carried from the 6.1 kernel
+
+---
+
+diff --git a/drivers/net/ipa/ipa_cmd.c b/drivers/net/ipa/ipa_cmd.c
+index 984311a9a5f2b13dad6613b3d149a48466bf2c28..aa0e713755ec114342029409d543fefa5cd61c9a 100644
+--- a/drivers/net/ipa/ipa_cmd.c
++++ b/drivers/net/ipa/ipa_cmd.c
+@@ -69,6 +69,12 @@ struct ipa_cmd_hw_hdr_init_local {
+ #define HDR_INIT_LOCAL_FLAGS_TABLE_SIZE_FMASK		GENMASK(11, 0)
+ #define HDR_INIT_LOCAL_FLAGS_HDR_ADDR_FMASK		GENMASK(27, 12)
+ 
++/* IPA_CMD_HDR_INIT_SYSTEM */
++
++struct ipa_cmd_hw_hdr_init_system {
++	__le64 hdr_table_addr;
++};
++
+ /* IPA_CMD_REGISTER_WRITE */
+ 
+ /* For IPA v4.0+, the pipeline clear options are encoded in the opcode */
+@@ -138,6 +144,7 @@ struct ipa_cmd_ip_packet_tag_status {
+ union ipa_cmd_payload {
+ 	struct ipa_cmd_hw_ip_fltrt_init table_init;
+ 	struct ipa_cmd_hw_hdr_init_local hdr_init_local;
++	struct ipa_cmd_hw_hdr_init_system hdr_init_system;
+ 	struct ipa_cmd_register_write register_write;
+ 	struct ipa_cmd_ip_packet_init ip_packet_init;
+ 	struct ipa_cmd_hw_dma_mem_mem dma_shared_mem;
+@@ -427,6 +434,23 @@ void ipa_cmd_hdr_init_local_add(struct gsi_trans *trans, u32 offset, u16 size,
+ 			  opcode);
+ }
+ 
++void ipa_cmd_hdr_init_system_add(struct gsi_trans *trans, dma_addr_t addr)
++{
++	struct ipa *ipa = container_of(trans->gsi, struct ipa, gsi);
++	enum ipa_cmd_opcode opcode = IPA_CMD_HDR_INIT_SYSTEM;
++	struct ipa_cmd_hw_hdr_init_system *payload;
++	union ipa_cmd_payload *cmd_payload;
++	dma_addr_t payload_addr;
++
++	cmd_payload = ipa_cmd_payload_alloc(ipa, &payload_addr);
++	payload = &cmd_payload->hdr_init_system;
++
++	payload->hdr_table_addr = cpu_to_le64(addr);
++
++	gsi_trans_cmd_add(trans, payload, sizeof(*payload), payload_addr,
++			  opcode);
++}
++
+ void ipa_cmd_register_write_add(struct gsi_trans *trans, u32 offset, u32 value,
+ 				u32 mask, bool clear_full)
+ {
+diff --git a/drivers/net/ipa/ipa_cmd.h b/drivers/net/ipa/ipa_cmd.h
+index 2077fdbade99cce2546972e48457e7f7beace94d..e81d09dfade236d2a17b3a6e4ece64bfb28792d2 100644
+--- a/drivers/net/ipa/ipa_cmd.h
++++ b/drivers/net/ipa/ipa_cmd.h
+@@ -21,6 +21,7 @@ struct ipa_mem;
+  * @IPA_CMD_IP_V4_ROUTING_INIT:	Initialize IPv4 routing table
+  * @IPA_CMD_IP_V6_ROUTING_INIT:	Initialize IPv6 routing table
+  * @IPA_CMD_HDR_INIT_LOCAL:	Initialize IPA-local header memory
++ * @IPA_CMD_HDR_INIT_SYSTEM:	Locate the header table in system memory
+  * @IPA_CMD_REGISTER_WRITE:	Register write performed by IPA
+  * @IPA_CMD_IP_PACKET_INIT:	Set up next packet's destination endpoint
+  * @IPA_CMD_DMA_SHARED_MEM:	DMA command performed by IPA
+@@ -36,6 +37,7 @@ enum ipa_cmd_opcode {
+ 	IPA_CMD_IP_V4_ROUTING_INIT	= 0x7,
+ 	IPA_CMD_IP_V6_ROUTING_INIT	= 0x8,
+ 	IPA_CMD_HDR_INIT_LOCAL		= 0x9,
++	IPA_CMD_HDR_INIT_SYSTEM		= 0xa,
+ 	IPA_CMD_REGISTER_WRITE		= 0xc,
+ 	IPA_CMD_IP_PACKET_INIT		= 0x10,
+ 	IPA_CMD_DMA_SHARED_MEM		= 0x13,
+@@ -98,6 +100,16 @@ void ipa_cmd_table_init_add(struct gsi_trans *trans, enum ipa_cmd_opcode opcode,
+ void ipa_cmd_hdr_init_local_add(struct gsi_trans *trans, u32 offset, u16 size,
+ 				dma_addr_t addr);
+ 
++/**
++ * ipa_cmd_hdr_init_system_add() - Add a system header table command
++ * @trans:	GSI transaction
++ * @addr:	DMA address of the header table in system memory
++ *
++ * Tells the IPA where the header table in system memory starts.  Nothing
++ * is copied, so the memory must remain valid while the IPA is in use.
++ */
++void ipa_cmd_hdr_init_system_add(struct gsi_trans *trans, dma_addr_t addr);
++
+ /**
+  * ipa_cmd_register_write_add() - Add a register write command to a transaction
+  * @trans:	GSI transaction
+diff --git a/drivers/net/ipa/ipa_mem.c b/drivers/net/ipa/ipa_mem.c
+index 078d32a18dbfdedbae08e4f62b63abb86b7bab26..062ef25b3b4cdf00efcd215a7073d134ccade638 100644
+--- a/drivers/net/ipa/ipa_mem.c
++++ b/drivers/net/ipa/ipa_mem.c
+@@ -88,7 +88,7 @@ int ipa_mem_setup(struct ipa *ipa)
+ 	/* Get a transaction to define the header memory region and to zero
+ 	 * the processing context and modem memory regions.
+ 	 */
+-	trans = ipa_cmd_trans_alloc(ipa, 4);
++	trans = ipa_cmd_trans_alloc(ipa, 5);
+ 	if (!trans) {
+ 		dev_err(ipa->dev, "no transaction for memory setup\n");
+ 		return -EBUSY;
+@@ -107,6 +107,14 @@ int ipa_mem_setup(struct ipa *ipa)
+ 
+ 	ipa_cmd_hdr_init_local_add(trans, offset, size, addr);
+ 
++	/* ipa_endpoint_default_route_set() selects the header table in system
++	 * memory, so the IPA must be told where that is.  Otherwise its base
++	 * is 0, and IPA v3.1 is seen reading unmapped IOVA 0x38.  Use the
++	 * zero-filled buffer, which serves as an empty table.
++	 */
++	if (ipa->version == IPA_VERSION_3_1)
++		ipa_cmd_hdr_init_system_add(trans, addr);
++
+ 	ipa_mem_zero_region_add(trans, IPA_MEM_MODEM_PROC_CTX);
+ 	ipa_mem_zero_region_add(trans, IPA_MEM_AP_PROC_CTX);
+ 	ipa_mem_zero_region_add(trans, IPA_MEM_MODEM);
+diff --git a/drivers/net/wireless/ath/ath10k/mac.c b/drivers/net/wireless/ath/ath10k/mac.c
+index 36bf43b7c2d57b407f05afdd5c5850bb817e4106..564886a3643bfa77441ece4341d792cef8d68632 100644
+--- a/drivers/net/wireless/ath/ath10k/mac.c
++++ b/drivers/net/wireless/ath/ath10k/mac.c
+@@ -3218,7 +3218,6 @@ static void ath10k_bss_disassoc(struct ieee80211_hw *hw,
+ {
+ 	struct ath10k *ar = hw->priv;
+ 	struct ath10k_vif *arvif = (void *)vif->drv_priv;
+-	struct ieee80211_sta_vht_cap vht_cap = {};
+ 	int ret;
+ 
+ 	lockdep_assert_held(&ar->conf_mutex);
+@@ -3233,13 +3232,6 @@ static void ath10k_bss_disassoc(struct ieee80211_hw *hw,
+ 
+ 	arvif->def_wep_key_idx = -1;
+ 
+-	ret = ath10k_mac_vif_recalc_txbf(ar, vif, vht_cap);
+-	if (ret) {
+-		ath10k_warn(ar, "failed to recalc txbf for vdev %i: %d\n",
+-			    arvif->vdev_id, ret);
+-		return;
+-	}
+-
+ 	arvif->is_up = false;
+ 
+ 	ath10k_mac_txpower_recalc(ar);
+diff --git a/drivers/pmdomain/qcom/cpr3.c b/drivers/pmdomain/qcom/cpr3.c
+index 4c357f1d746a0cc506bec621cdb32075510ecd6f..4aff2604c2fc9b4a844c29e28eabeda5be039e76 100644
+--- a/drivers/pmdomain/qcom/cpr3.c
++++ b/drivers/pmdomain/qcom/cpr3.c
+@@ -258,6 +258,9 @@ struct cpr_thread_desc {
+  * @reduce_to_fuse_uV:     Reduce corner max volts (if higher) to fuse ceiling
+  * @reduce_to_corner_uV:   Reduce corner max volts (if higher) to corner ceil.
+  * @hw_closed_loop_en:     Enable CPR HW Closed-Loop voltage auto-adjustment
++ * @unclamped_fuse_uV:     Interpolate corners from the fused voltages before
++ *                         they are clamped to the fuse corner ceiling; each
++ *                         corner is still clamped to its own ceiling
+  */
+ struct cpr_desc {
+ 	enum cpr_type		cpr_type;
+@@ -289,6 +292,7 @@ struct cpr_desc {
+ 	bool reduce_to_fuse_uV;
+ 	bool reduce_to_corner_uV;
+ 	bool hw_closed_loop_en;
++	bool unclamped_fuse_uV;
+ };
+ 
+ /*
+@@ -1224,6 +1228,27 @@ static int cpr_fuse_corner_init(struct cpr_thread *thread)
+ 		if (ret)
+ 			return ret;
+ 
++		/*
++		 * cpr_populate_fuse_common() clamps the fused voltage to the
++		 * fuse corner ceiling. Interpolating between clamped values
++		 * gives the corners below the top one less voltage than the
++		 * fuses ask for. Keep the raw value here: every corner is
++		 * clamped to its own ceiling in cpr3_corner_init().
++		 */
++		if (drv->desc->unclamped_fuse_uV) {
++			int uV = cpr_read_fuse_uV(desc->init_voltage_width,
++						  desc->init_voltage_step,
++						  fdata->ref_uV,
++						  fdata->volt_oloop_adjust,
++						  drv->vreg_step,
++						  cpr_fuse->init_voltage,
++						  drv->dev);
++			if (uV < 0)
++				return uV;
++
++			fuse->uV = max(uV, fuse->min_uV);
++		}
++
+ 		/*
+ 		 * Adjust the fuse quot with per-fuse-corner closed-loop
+ 		 * voltage adjustment parameters.
+@@ -1248,7 +1273,8 @@ static int cpr_fuse_corner_init(struct cpr_thread *thread)
+ 			fuse->ring_osc_idx, fuse->quot);
+ 
+ 		/* Check if constraints are valid */
+-		if (fuse->uV < fuse->min_uV || fuse->uV > fuse->max_uV) {
++		if (fuse->uV < fuse->min_uV ||
++		    (fuse->uV > fuse->max_uV && !drv->desc->unclamped_fuse_uV)) {
+ 			dev_err(drv->dev, "fuse corner %d: Bad voltage range.\n", i);
+ 			return -EINVAL;
+ 		}
+@@ -2050,8 +2076,8 @@ static const struct cpr_thread_desc msm8998_thread_silver = {
+ 			.max_uV = 828000,
+ 			.min_uV = 568000,
+ 			.range_uV = 32000,
+-			.volt_cloop_adjust = 20000,
+-			.volt_oloop_adjust = 40000,
++			.volt_cloop_adjust = 40000,
++			.volt_oloop_adjust = 60000,
+ 			.max_volt_scale = 4,
+ 			.max_quot_scale = 10,
+ 			.quot_offset = 0,
+@@ -2066,8 +2092,8 @@ static const struct cpr_thread_desc msm8998_thread_silver = {
+ 			.max_uV = 900000,
+ 			.min_uV = 632000,
+ 			.range_uV = 32000,
+-			.volt_cloop_adjust = 26000,
+-			.volt_oloop_adjust = 24000,
++			.volt_cloop_adjust = 46000,
++			.volt_oloop_adjust = 44000,
+ 			.max_volt_scale = 500,
+ 			.max_quot_scale = 800,
+ 			.quot_offset = 0,
+@@ -2082,8 +2108,8 @@ static const struct cpr_thread_desc msm8998_thread_silver = {
+ 			.max_uV = 952000,
+ 			.min_uV = 664000,
+ 			.range_uV = 32000,
+-			.volt_cloop_adjust = 12000,
+-			.volt_oloop_adjust = 12000,
++			.volt_cloop_adjust = 32000,
++			.volt_oloop_adjust = 32000,
+ 			.max_volt_scale = 280,
+ 			.max_quot_scale = 650,
+ 			.quot_offset = 0,
+@@ -2099,8 +2125,8 @@ static const struct cpr_thread_desc msm8998_thread_silver = {
+ 			.max_uV = 1056000,
+ 			.min_uV = 772000,
+ 			.range_uV = 40000,
+-			.volt_cloop_adjust = 30000,
+-			.volt_oloop_adjust = 30000,
++			.volt_cloop_adjust = 50000,
++			.volt_oloop_adjust = 50000,
+ 			.max_volt_scale = 430,
+ 			.max_quot_scale = 800,
+ 			.quot_offset = 0,
+@@ -2137,6 +2163,7 @@ static const struct cpr_desc msm8998_cpr_desc = {
+ 	.corner_settle_time_us = 6,
+ 	.reduce_to_corner_uV = true,
+ 	.hw_closed_loop_en = true,
++	.unclamped_fuse_uV = true,
+ 	.threads = (const struct cpr_thread_desc *[]) {
+ 		&msm8998_thread_silver,
+ 		&msm8998_thread_gold,
+diff --git a/sound/soc/codecs/wcd9335.c b/sound/soc/codecs/wcd9335.c
+index a98d1fd789251a772509eb8e9613df6a203c8cf0..20f84dcf892f7bd8f73f825fc9926970d664c661 100644
+--- a/sound/soc/codecs/wcd9335.c
++++ b/sound/soc/codecs/wcd9335.c
+@@ -1997,6 +1997,12 @@ static int wcd9335_set_channel_map(struct snd_soc_dai *dai,
+ 
+ 	wcd = snd_soc_component_get_drvdata(dai->component);
+ 
++	if (tx_num > WCD9335_TX_MAX || rx_num > WCD9335_RX_MAX) {
++		dev_err(wcd->dev, "Invalid tx %d or rx %d channel count\n",
++			tx_num, rx_num);
++		return -EINVAL;
++	}
++
+ 	if (!tx_slot || !rx_slot) {
+ 		dev_err(wcd->dev, "Invalid tx_slot=%p, rx_slot=%p\n",
+ 			tx_slot, rx_slot);

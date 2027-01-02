@@ -1,0 +1,36 @@
+From: jeffreylai-999 <jeffreylai-999@users.noreply.github.com>
+Subject: [PATCH] arm64 dts msm8998 oneplus gpu fixed 342mhz
+
+---
+
+diff --git a/arch/arm64/boot/dts/qcom/msm8998-oneplus-common.dtsi b/arch/arm64/boot/dts/qcom/msm8998-oneplus-common.dtsi
+index b1eab2524015f96037fce5d48d45aeff4b46752f..c23fcb6a3af9f185d6d87878af11e304abadf798 100644
+--- a/arch/arm64/boot/dts/qcom/msm8998-oneplus-common.dtsi
++++ b/arch/arm64/boot/dts/qcom/msm8998-oneplus-common.dtsi
+@@ -778,10 +778,12 @@ &gpu_mem {
+ &adreno_gpu {
+ 	status = "okay";
+ 	/*
+-	 * The OnePlus kernel wants VDDMX at SVS for 180-414 MHz; the a5xx
+-	 * driver casts no vote of its own, so set a default one.
++	 * The OnePlus kernel wants VDDMX at SVS for 180-414 MHz. On 7.3 each
++	 * GPU OPP carries its own VDDMX vote (opp-level, through the rpmpd
++	 * power domain), and mainline/porthole vote LOW_SVS for 342 MHz, so
++	 * the kept OPP is raised to SVS below instead of a device-wide
++	 * required-opps as on 6.1 (repo 0005).
+ 	 */
+-	required-opps = <&rpmpd_opp_svs>;
+ 
+ 	zap-shader {
+ 		memory-region = <&zap_shader_region>; // gpu_mem?
+@@ -801,6 +803,10 @@ opp-table {
+ 		/delete-node/ opp-515000097;
+ 		/delete-node/ opp-414000000;
+ 		/delete-node/ opp-257000000;
++
++		opp-342000000 {
++			opp-level = <RPM_SMD_LEVEL_SVS>;
++		};
+ 	};
+ };
+ 

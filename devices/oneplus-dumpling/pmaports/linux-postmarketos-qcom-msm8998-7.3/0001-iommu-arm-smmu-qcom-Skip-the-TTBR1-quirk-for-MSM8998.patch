@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: AngeloGioacchino Del Regno <angelogioacchino.delregno@somainline.org>
+Date: Tue, 10 Aug 2021 20:38:28 +0200
+Subject: [PATCH] iommu/arm-smmu-qcom: Skip the TTBR1 quirk for MSM8998 and
+ SDM630
+
+Similarly to MSM8996 DragonBoard 820c, MSM8998 and SDM630 are equipped
+with Adreno 5xx series, which doesn't have separate pagetables support
+at the moment of writing.
+Skip the TTBR1 quirk for these two SoCs as to get Adreno in a usable
+state.
+
+Signed-off-by: AngeloGioacchino Del Regno <angelogioacchino.delregno@somainline.org>
+Signed-off-by: Giuseppe Maggio <jertlok@proton.me>
+---
+
+diff --git a/drivers/iommu/arm/arm-smmu/arm-smmu-qcom.c b/drivers/iommu/arm/arm-smmu/arm-smmu-qcom.c
+index 795e8ec7e8faf32ecfe1ff1ed06b98b05649361e..e91ecf2b87ccd89b16e92d46f944ae9cf72294e9 100644
+--- a/drivers/iommu/arm/arm-smmu/arm-smmu-qcom.c
++++ b/drivers/iommu/arm/arm-smmu/arm-smmu-qcom.c
+@@ -329,7 +329,9 @@ static bool qcom_adreno_can_do_ttbr1(struct arm_smmu_device *smmu)
+ {
+ 	const struct device_node *np = smmu->dev->of_node;
+ 
+-	if (of_device_is_compatible(np, "qcom,msm8996-smmu-v2"))
++	if (of_device_is_compatible(np, "qcom,msm8996-smmu-v2") ||
++	    of_device_is_compatible(np, "qcom,msm8998-smmu-v2") ||
++	    of_device_is_compatible(np, "qcom,sdm630-smmu-v2"))
+ 		return false;
+ 
+ 	return true;

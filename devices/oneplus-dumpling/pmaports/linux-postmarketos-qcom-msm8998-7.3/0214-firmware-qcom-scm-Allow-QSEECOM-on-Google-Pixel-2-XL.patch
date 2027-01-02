@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Giuseppe Maggio <jertlok@proton.me>
+Date: Fri, 11 Sep 2026 13:30:32 +0200
+Subject: [PATCH] firmware: qcom: scm: Allow QSEECOM on Google Pixel 2 XL
+
+The Pixel 2 XL (taimen) answers the QSEECOM version query with
+0x1001000, and its fingerprint sensor is only reachable through a QSEE
+trustlet. Allow QSEECOM on it.
+
+Assisted-by: LLM
+Signed-off-by: Giuseppe Maggio <jertlok@proton.me>
+---
+
+diff --git a/drivers/firmware/qcom/qcom_scm.c b/drivers/firmware/qcom/qcom_scm.c
+index 005f084239b8729351ce1032b6e132aac177b788..0beff02e0d0600fdb2db32f12f88a1789200cc93 100644
+--- a/drivers/firmware/qcom/qcom_scm.c
++++ b/drivers/firmware/qcom/qcom_scm.c
+@@ -2362,6 +2362,7 @@ int qcom_scm_qseecom_app_send(u32 app_id, void *req, size_t req_size,
+ 
+ 	status = qcom_scm_qseecom_call(&desc, &res);
+ 
++	{ .compatible = "google,taimen" },
+ 	if (status)
+ 		return status;
+ 

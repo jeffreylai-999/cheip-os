@@ -23,7 +23,9 @@ env:
   PMOS_PASSWORD: "147147"
 
 jobs:
+  # k73 branches build only the 7.3 kernel package: no shell, no image
   shell:
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
@@ -84,7 +86,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: kernel-apk
-          key: dumpling-kernel-apk-v1-${{ hashFiles('devices/oneplus-dumpling/pmaports/linux-postmarketos-qcom-msm8998/**') }}
+          key: dumpling-k73-apk-v1-${{ hashFiles('devices/oneplus-dumpling/pmaports/linux-postmarketos-qcom-msm8998-7.3/**') }}
       - name: Install pmbootstrap
         if: steps.kernel-apk.outputs.cache-hit != 'true'
         run: |
@@ -109,8 +111,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ env.WORK }}/cache_ccache_x86_64
-          key: dumpling-kernel-ccache-v1-${{ hashFiles('devices/oneplus-dumpling/pmaports/linux-postmarketos-qcom-msm8998/**') }}
-          restore-keys: dumpling-kernel-ccache-v1-
+          key: dumpling-k73-ccache-v1-${{ hashFiles('devices/oneplus-dumpling/pmaports/linux-postmarketos-qcom-msm8998-7.3/**') }}
+          restore-keys: dumpling-k73-ccache-v1-
       # Restored files belong to the runner. The build user (12345) must own
       # them, or ccache fails and the kernel stops at "unknown assembler invoked"
       - name: ccache ownership
@@ -133,7 +135,7 @@ jobs:
       - name: Build the kernel package
         if: steps.kernel-apk.outputs.cache-hit != 'true'
         run: |
-          pk=linux-postmarketos-qcom-msm8998
+          pk=linux-postmarketos-qcom-msm8998-7.3
           sh devices/oneplus-dumpling/build/prepare-aports.sh "$APORTS" "$PWD"
           pmbootstrap config device oneplus-dumpling
           pmbootstrap checksum "$pk" || { echo "::error::checksum $pk"; tail -n 80 "$WORK/log.txt"; exit 1; }
@@ -149,6 +151,7 @@ jobs:
           retention-days: 3
 
   image:
+    if: false
     needs: [shell, kernel]
     runs-on: ubuntu-24.04
     timeout-minutes: 240

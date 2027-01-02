@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Konrad Dybcio <konrad.dybcio@somainline.org>
+Date: Mon, 14 Dec 2020 17:19:11 +0100
+Subject: [PATCH] arm64: dts: qcom: pm8998: Add VREF_1P25 and REF_GND VADC
+ channels
+
+Signed-off-by: Konrad Dybcio <konrad.dybcio@somainline.org>
+Signed-off-by: Giuseppe Maggio <jertlok@proton.me>
+---
+
+diff --git a/arch/arm64/boot/dts/qcom/pm8998.dtsi b/arch/arm64/boot/dts/qcom/pm8998.dtsi
+index 3ecb330590e59a6640f833a0bf4d2c62f40de17d..af2ec63f400fc9fb35c8ce4f59d6bab5a6d13fac 100644
+--- a/arch/arm64/boot/dts/qcom/pm8998.dtsi
++++ b/arch/arm64/boot/dts/qcom/pm8998.dtsi
+@@ -85,6 +85,16 @@ pm8998_adc: adc@3100 {
+ 			#size-cells = <0>;
+ 			#io-channel-cells = <1>;
+ 
++			adc-chan@0 {
++				reg = <ADC5_REF_GND>;
++				label = "ref_gnd";
++			};
++
++			adc-chan@1 {
++				reg = <ADC5_REF_GND>;
++				label = "vref_1p25";
++			};
++
+ 			channel@6 {
+ 				reg = <ADC5_DIE_TEMP>;
+ 				label = "die_temp";

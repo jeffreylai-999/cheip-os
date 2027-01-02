@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Giuseppe Maggio <jertlok@proton.me>
+Date: Sun, 13 Sep 2026 23:35:18 +0200
+Subject: [PATCH] dt-bindings: vendor-prefixes: Add Fingerprint Cards AB
+
+Fingerprint Cards AB (FPC) is a Swedish maker of fingerprint sensors,
+used in many phones, among them the Google Pixel 2 XL.
+
+Link: https://www.fingerprints.com/
+Assisted-by: LLM
+Signed-off-by: Giuseppe Maggio <jertlok@proton.me>
+---
+
+diff --git a/Documentation/devicetree/bindings/vendor-prefixes.yaml b/Documentation/devicetree/bindings/vendor-prefixes.yaml
+index 9bee5cec0b8a4c7022e2168cc5a9c43212b2dc38..b53f39a3cc50ce00c7af9663715c5f91e383c56b 100644
+--- a/Documentation/devicetree/bindings/vendor-prefixes.yaml
++++ b/Documentation/devicetree/bindings/vendor-prefixes.yaml
+@@ -628,6 +628,8 @@ patternProperties:
+     description: Shanghai FourSemi Semiconductor Co.,Ltd.
+   "^foxlink,.*":
+     description: Foxlink Group
++  "^fpc,.*":
++    description: Fingerprint Cards AB
+   "^freebox,.*":
+     description: Freebox SAS
+   "^freecom,.*":

@@ -1,0 +1,360 @@
+# Maintainer: jeffreylai-999 <jeffreylai-999@users.noreply.github.com>
+# TEST ONLY: Linux 7.3 LTS for the OnePlus 5T, next to the 6.1 package, which
+# stays the release kernel.
+#   0001-0262  the Pixel 2 (porthole) 7.2 series for MSM8998, on 7.3.11. Left out:
+#              0054 and 0241 (already in 7.3), 0186 (debug only). 0072 is rebased.
+#              https://github.com/porthole-dev/pmaports
+#   0263-      OnePlus 5T: fixes from the 6.1 package, board device tree, panel
+_flavor="postmarketos-qcom-msm8998-7.3"
+pkgname=linux-$_flavor
+pkgver=7.3.11
+pkgrel=0
+pkgdesc="Mainline 7.3 LTS kernel for the OnePlus 5T (test)"
+arch="aarch64"
+_carch="arm64"
+_config="config-$_flavor.$arch"
+url="https://kernel.org"
+license="GPL-2.0-only"
+options="!strip !check !tracedeps
+	pmb:cross-native
+"
+makedepends="
+	bash
+	bison
+	elfutils-dev
+	findutils
+	flex
+	linux-headers
+	openssl-dev
+	perl
+	postmarketos-installkernel
+	python3
+	xz
+"
+# The device package asks for the 6.1 name. Installing this one takes the 6.1
+# package out, its modules too.
+provides="linux-postmarketos-qcom-msm8998=$pkgver-r$pkgrel"
+
+source="
+	https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-$pkgver.tar.xz
+	$_config
+	0001-iommu-arm-smmu-qcom-Skip-the-TTBR1-quirk-for-MSM8998.patch
+	0002-iommu-arm-smmu-qcom-Add-MSM8998-and-SDM660-mss-compa.patch
+	0003-clk-qcom-mmcc-msm8998-Set-CLK_GET_RATE_NOCACHE-to-pi.patch
+	0004-clk-qcom-gcc-msm8998-Mark-hmss-gpu-ahb-critical.patch
+	0005-drm-msm-a5xx-Disable-flat-shading-optimization.patch
+	0006-drm-msm-dsi_phy_10nm-Fix-bad-VCO-rate-calculation.patch
+	0007-drm-msm-Mention-DSI-10nm-PHY-support-for-MSM8998.patch
+	0008-arm64-dts-qcom-msm8998-Add-qcom-adreno-smmu-compatib.patch
+	0009-arm64-dts-qcom-msm8998-Add-imem-pil-reloc-info-for-f.patch
+	0010-arm64-dts-qcom-pm8998-Add-VREF_1P25-and-REF_GND-VADC.patch
+	0011-backlight-qcom-wled-fix-unbalanced-enable-irq.patch
+	0012-media-i2c-imx179-add-Sony-IMX179-sensor-driver.patch
+	0013-media-i2c-imx362-add-Sony-IMX362-sensor-driver.patch
+	0014-media-i2c-lc898214xd-add-ON-Semi-LC898214XD-AF-actua.patch
+	0015-misc-easel-mipi-add-Easel-MIPI-bridge-driver.patch
+	0016-regulator-bcm15602-easel-add-BCM15602-PMIC-driver.patch
+	0017-Input-ftm4-add-STMicroelectronics-FingerTip-M4-touch.patch
+	0018-Input-drv2624-add-TI-DRV2624-haptics-driver.patch
+	0019-drm-panel-add-LG-SW43402-panel-driver.patch
+	0020-net-qrtr-turn-QRTR-into-a-bus.patch
+	0021-iio-qcom-smgr-add-Qualcomm-SMGR-sensor-driver.patch
+	0022-power-supply-qcom_fg-add-Qualcomm-PMIC-fuel-gauge-dr.patch
+	0023-ASoC-qcom-add-msm8998-machine-driver.patch
+	0024-ASoC-codecs-add-TI-TAS2557-smart-amplifier-driver.patch
+	0025-arm64-dts-qcom-msm8998-add-cooling-CAMSS-CCI-and-GPU.patch
+	0026-arm64-dts-qcom-pmi8998-add-fuel-gauge-node.patch
+	0027-arm64-dts-qcom-msm8998-google-wahoo-add-Pixel-2-fami.patch
+	0028-arm64-dts-qcom-msm8998-google-taimen-add-Pixel-2-XL-.patch
+	0029-arm64-dts-qcom-msm8998-google-walleye-add-Pixel-2-bo.patch
+	0030-drm-msm-adreno-don-t-put-the-global-address-space-at.patch
+	0031-drm-msm-adreno-base-the-TTBR1-global-vm-in-the-sign-.patch
+	0032-drm-msm-a5xx-don-t-preempt-while-per-process-pagetab.patch
+	0033-drm-msm-a5xx-log-where-the-global-vm-kernel-buffers-.patch
+	0034-drm-msm-adreno-attach-the-OPP-regulator-when-the-GPU.patch
+	0035-media-qcom-camss-csiphy-take-the-settle-rate-from-th.patch
+	0036-media-qcom-camss-allocate-the-ISPIF-whenever-the-SoC.patch
+	0037-media-qcom-camss-csiphy-3ph-1-0-derive-gen2-from-the.patch
+	0038-media-qcom-camss-vfe-4-8-override-the-write-master-c.patch
+	0039-media-qcom-camss-vfe-4-8-keep-the-bus-bridge-out-of-.patch
+	0040-dt-bindings-media-qcom-msm8998-camss-document-the-MS.patch
+	0041-arm64-dts-qcom-msm8998-drop-the-unused-CAMSS-VBIF-re.patch
+	0042-media-qcom-camss-add-support-for-the-MSM8998-CAMSS.patch
+	0043-ASoC-qcom-lpass-msm8998-add-missing-const-on-variant.patch
+	0044-arm64-dts-qcom-msm8998-google-wahoo-mark-ramoops-reg.patch
+	0045-watchdog-qcom-wdt-add-arm_on_probe-module-parameter.patch
+	0046-arm64-dts-qcom-msm8998-google-wahoo-fix-duplicate-pa.patch
+	0047-drm-panel-sw43402-store-DSC-bits_per_pixel-in-1-16th.patch
+	0048-drm-panel-sw43402-set-prepare_prev_first.patch
+	0049-drm-msm-dpu-msm8998-drop-the-nonexistent-CTL_START-i.patch
+	0050-drm-msm-dsi-serialize-cmd-mode-DCS-transfers-against.patch
+	0051-drm-panel-sw43402-slice_count-is-slices-per-line-not.patch
+	0052-Bluetooth-hci_core-don-t-drop-a-config-transition-in.patch
+	0053-nfc-nxp-nci-fix-NFC-dying-permanently-after-a-power-.patch
+	0055-wifi-ath10k-bound-the-scan-channel-list-to-the-size-.patch
+	0056-wifi-ath-allow-overriding-the-board-data-regulatory-.patch
+	0057-net-ipa-don-t-starve-non-command-channels-with-a-WRR.patch
+	0058-iio-qcom_smgr-give-prox-light-PRIMARY-and-SECONDARY-.patch
+	0059-iio-qcom_smgr-fix-last_values-data-race-and-samp_fre.patch
+	0060-iio-qcom_smgr-route-the-remaining-samp_freq-paths-by.patch
+	0061-usb-dwc3-qcom-re-select-UTMI-as-pipe-clk-on-resume.patch
+	0062-usb-dwc3-qcom-restore-the-VBUS-override-on-resume-to.patch
+	0063-power-supply-qcom_smbx-don-t-zero-USBIN-voltage-curr.patch
+	0064-power-supply-qcom_fg-fix-inverted-POWER_SUPPLY_PROP_.patch
+	0065-power-supply-qcom_fg-map-TERMINATE-INHIBIT_CHARGE-to.patch
+	0066-drm-msm-pipeline-commits-by-dropping-the-post-kickof.patch
+	0067-drm-msm-devfreq-wake-the-GPU-at-the-top-OPP-not-at-t.patch
+	0068-clk-qcom-gcc-msm8998-the-MMSS-and-GPU-GPLL0_DIV-feed.patch
+	0069-clk-qcom-mmcc-msm8998-add-the-missing-mnd_width-to-t.patch
+	0070-media-i2c-imx179-drop-the-bring-up-rail-drop-module-.patch
+	0071-pmdomain-qcom-add-support-for-CPR-v3-v4-and-Hardened.patch
+	0072-cpufreq-qcom-hw-implement-CPRh-aware-OSM-programming.patch
+	0073-arm64-dts-qcom-msm8998-add-CPRh-and-cpufreq-hw-nodes.patch
+	0074-arm64-dts-qcom-msm8998-google-wahoo-enable-CPU-frequ.patch
+	0075-ASoC-q6afe-fix-the-inverted-I2S-word-clock-source.patch
+	0076-ASoC-wcd934x-open-the-slave-port-when-the-stream-sta.patch
+	0077-ASoC-wcd934x-derive-EXT_CLK_DIV_RATIO-from-the-MCLK-.patch
+	0078-ASoC-wcd934x-ask-for-the-slave-port-earlier-than-12-.patch
+	0079-slimbus-qcom-ngd-ctrl-don-t-re-enter-tx_lock-from-th.patch
+	0080-slimbus-qcom-ngd-ctrl-remove-data-channels-when-a-st.patch
+	0081-ASoC-qcom-msm8998-drop-the-bring-up-module-parameter.patch
+	0082-arm64-dts-qcom-msm8998-Add-APR-services-configuratio.patch
+	0083-arm64-dts-qcom-msm8998-Add-disabled-slimbus-support.patch
+	0084-arm64-dts-qcom-msm8998-google-taimen-add-audio.patch
+	0085-dt-bindings-sound-qcom-sm8250-add-the-msm8998-sound-.patch
+	0086-cpufreq-qcom-hw-only-read-a-DCVS-control-register-th.patch
+	0087-ASoC-wcd934x-unmute-the-TX-PGA-after-the-decimator-i.patch
+	0088-iio-qcom_smgr-don-t-hold-the-sensor-lock-across-the-.patch
+	0089-pmdomain-qcom-cpr3-arm-the-CPRh-loop-only-once-the-O.patch
+	0090-cpufreq-qcom-hw-BRINGUP-walk-the-OSM-setup-one-step-.patch
+	0091-pmdomain-qcom-cpr3-BRINGUP-walk-the-CPRh-setup-one-p.patch
+	0092-cpufreq-qcom-hw-do-not-device-link-a-CPU-to-its-CPRh.patch
+	0093-cpufreq-qcom-hw-let-the-genpd-core-bind-the-CPRh-req.patch
+	0094-clk-qcom-mmcc-msm8998-keep-the-MMSS-config-NoC-AHB-c.patch
+	0095-arm64-dts-qcom-msm8998-google-taimen-do-not-narrow-t.patch
+	0096-arm64-dts-qcom-msm8998-add-the-IPA-block.patch
+	0097-arm64-dts-qcom-msm8998-google-wahoo-enable-IPA.patch
+	0098-ASoC-wcd934x-apply-the-vendor-register-init-sequence.patch
+	0099-slimbus-stream-free-the-port-array-when-the-presence.patch
+	0100-slimbus-stream-check-that-each-port-connects-to-its-.patch
+	0101-PCI-Override-the-class-code-of-the-Intel-Easel-imagi.patch
+	0102-misc-easel-mipi-drop-the-open-coded-BAR-assignment.patch
+	0103-ASoC-wcd934x-check-the-SLIMbus-stream-setup-in-trigg.patch
+	0104-ASoC-wcd934x-parse-the-mic-bias-voltages-from-the-de.patch
+	0105-media-qcom-camss-vfe-4-8-write-the-write-master-addr.patch
+	0106-media-qcom-camss-vfe-4-8-park-idle-write-masters-on-.patch
+	0107-media-qcom-camss-vfe-gen1-write-every-frame-the-call.patch
+	0108-media-qcom-camss-ispif-clear-the-msm8998-interface-s.patch
+	0109-pmdomain-qcom-cpr3-look-up-the-CPRh-thread-instead-o.patch
+	0110-arm64-dts-qcom-msm8998-fix-the-PLL-override-for-the-.patch
+	0111-cpufreq-qcom-hw-msm8998-request-a-corner-before-star.patch
+	0112-wifi-ath10k-handle-the-DROP-HTT-tx-completion-status.patch
+	0113-wifi-ath10k-restart-the-firmware-when-a-SET_KEY-inst.patch
+	0114-ASoC-codecs-wcd-mbhc-v2-fix-double-release-of-the-MI.patch
+	0115-media-qcom-camss-vfe-reference-count-the-power-domai.patch
+	0116-cpufreq-qcom-hw-msm8998-program-the-APM-threshold-co.patch
+	0117-cpufreq-qcom-hw-msm8998-do-not-enable-the-droop-FSMs.patch
+	0118-arm64-dts-qcom-msm8998-add-the-L2-SAW4-AVS-power-man.patch
+	0119-cpufreq-qcom-hw-cpr3-msm8998-default-the-bring-up-ga.patch
+	0120-media-qcom-camss-csiphy-add-a-module-parameter-to-sw.patch
+	0121-drm-msm-do-not-tear-down-shared-VM-mappings-on-GEM-h.patch
+	0122-wifi-ath10k-shorten-the-QMI-transaction-timeout-to-t.patch
+	0123-drm-panel-lg-sw43402-rate-limit-brightness-to-one-DC.patch
+	0124-media-i2c-lc898214xd-write-the-focus-code-into-the-D.patch
+	0125-drm-msm-dsi-say-why-the-cmd-frame-interlock-let-a-fr.patch
+	0126-media-i2c-lc898214xd-the-focus-code-is-signed-and-th.patch
+	0127-net-ipa-add-stop_on_suspend-to-force-GSI-channel-sto.patch
+	0128-drm-msm-dsi-count-frames-instead-of-flagging-them-so.patch
+	0129-drm-msm-dpu-compare-intf_type-against-INTF_DSI-not-t.patch
+	0130-arm64-dts-qcom-msm8998-describe-the-qcom-pshold-rest.patch
+	0131-firmware-qcom-scm-add-the-SCM_SVC_PWR-reset-calls.patch
+	0132-power-reset-msm-poweroff-deassert-PS_HOLD-through-th.patch
+	0133-power-reset-msm-poweroff-outrank-PSCI-when-the-firmw.patch
+	0134-wifi-ath10k-reset-recovery-bookkeeping-when-the-devi.patch
+	0135-wifi-ath10k-snoc-use-one-predicate-for-the-irq-disab.patch
+	0136-dt-bindings-PCI-qcom-Add-endpoint-powered-off-in-sus.patch
+	0137-PCI-qcom-Leave-the-controller-alone-in-suspend-when-.patch
+	0138-arm64-dts-qcom-msm8998-google-taimen-Easel-powers-of.patch
+	0139-arm64-dts-qcom-msm8998-vote-for-XO-from-gcc-and-gpuc.patch
+	0140-dt-bindings-interconnect-qcom-Add-MSM8998-NoC-bindin.patch
+	0141-interconnect-qcom-Add-MSM8998-interconnect-provider-.patch
+	0142-arm64-dts-qcom-msm8998-Add-interconnect-provider-nod.patch
+	0143-arm64-dts-qcom-msm8998-Wire-interconnect-paths-for-U.patch
+	0144-regulator-qcom_smd-Add-RPM-sleep-set-support-via-sus.patch
+	0145-regulator-bcm15602-easel-expose-direct-power-on-off-.patch
+	0146-PCI-qcom-add-root-port-link-sleep-wake-helpers-for-a.patch
+	0147-misc-easel-mipi-own-Easel-s-system-sleep-lifecycle-v.patch
+	0148-irqchip-qcom-mpm-hand-vMPM-to-RPM-from-system-suspen.patch
+	0149-cpuidle-dt-allow-an-idle-state-to-be-disabled-by-def.patch
+	0150-arm64-dts-qcom-msm8998-add-the-MPM-interrupt-control.patch
+	0151-arm64-dts-qcom-msm8998-add-the-system-power-collapse.patch
+	0152-interconnect-qcom-msm8998-compensate-BIMC-AB-votes-l.patch
+	0153-arm64-dts-qcom-msm8998-add-the-BWMON-to-scale-DDR-wi.patch
+	0154-arm64-dts-qcom-msm8998-let-the-GPU-vote-for-DDR-band.patch
+	0155-soc-qcom-icc-bwmon-quiesce-and-drop-the-vote-across-.patch
+	0156-wifi-ath10k-don-t-wait-for-DISABLE_KEY-acks-WCN3990-.patch
+	0157-tick-don-t-report-a-hard-lockup-on-CPUs-frozen-in-s2.patch
+	0158-arm64-dts-qcom-msm8998-google-taimen-wire-the-codec-.patch
+	0159-arm64-dts-qcom-msm8998-add-the-ADSP-voice-services.patch
+	0160-arm64-dts-qcom-msm8998-google-taimen-drop-the-PD-on-.patch
+	0161-ASoC-qdsp6-BRINGUP-raw-APR-access-to-the-voice-servi.patch
+	0162-ASoC-tas2557-add-configuration-and-volume-controls.patch
+	0163-ASoC-qdsp6-q6voice-voice-call-session-management.patch
+	0164-ASoC-qdsp6-q6voice-add-the-voice-call-front-end.patch
+	0165-ASoC-qdsp6-q6routing-route-a-voice-front-end-to-the-.patch
+	0166-arm64-dts-qcom-msm8998-wire-up-the-voice-call-front-.patch
+	0167-ASoC-qdsp6-q6voice-say-what-the-session-did.patch
+	0168-drm-msm-don-t-submit-to-a-GPU-that-failed-to-resume.patch
+	0169-ASoC-qdsp6-q6voice-unwind-a-failed-session-instead-o.patch
+	0170-watchdog-qcom-BRINGUP-say-when-the-bark-fires-and-le.patch
+	0171-ASoC-tas2557-expose-the-two-amps-as-separate-volume-.patch
+	0172-ASoC-tas2557-keep-the-DAC-gain-across-a-configuratio.patch
+	0173-ASoC-tas2557-drop-an-unused-variable-in-hw_params.patch
+	0174-ASoC-tas2557-make-the-bottom-of-the-volume-control-s.patch
+	0175-ASoC-qdsp6-q6voice-a-control-for-the-vocproc-s-downl.patch
+	0176-drm-msm-a5xx-reset-the-GPU-before-hw_init-reprograms.patch
+	0177-cpufreq-qcom-hw-msm8998-busy-poll-the-ACD-transfers.patch
+	0178-arm64-dts-qcom-msm8998-vote-the-bus-for-the-video-co.patch
+	0179-iio-qcom_smgr-QMI_DATA_LEN-fields-are-u32-on-the-hos.patch
+	0180-arm64-dts-qcom-msm8998-google-taimen-pull-the-NFC-IR.patch
+	0181-media-venus-add-a-stop_at-parameter-to-bisect-the-ms.patch
+	0182-arm64-dts-qcom-msm8998-google-taimen-enable-the-vide.patch
+	0183-media-venus-add-clk_limit-to-name-the-clock-that-wed.patch
+	0184-media-venus-add-boot_stage-to-split-the-CPU-access-p.patch
+	0185-media-venus-add-preset_limit-to-name-the-preset-writ.patch
+	0187-media-venus-set-the-content-protection-regions-for-m.patch
+	0188-media-venus-msm8998-needs-the-two-MMSS-NoC-clocks.patch
+	0189-media-venus-write-the-VBIF-presets-before-the-firmwa.patch
+	0190-media-venus-msm8998-power-the-vcodec-subcores-before.patch
+	0191-media-venus-rate-the-core-clocks-on-3XX-before-touch.patch
+	0192-media-venus-disable-wrapper-clock-auto-gating-on-msm.patch
+	0193-media-venus-add-an-hfi_trace-knob-that-logs-every-pa.patch
+	0194-media-venus-msm8998-clock-the-vcodec-subcores.patch
+	0195-clk-qcom-mmcc-msm8998-video-subcore-gdscs-are-HW_CTR.patch
+	0196-media-venus-msm8998-restore-the-TZ-threshold-registe.patch
+	0197-media-venus-msm8998-reboot-the-firmware-on-runtime-r.patch
+	0198-media-venus-msm8998-do-not-power-collapse-the-firmwa.patch
+	0199-media-venus-msm8998-drop-the-content-protection-TZ-c.patch
+	0200-wifi-ath10k-don-t-advertise-a-reserved-VHT-channel-w.patch
+	0201-wifi-ath10k-don-t-set-DSSS-CCK-in-40-MHz-on-5-GHz.patch
+	0202-wifi-ath10k-make-in-order-rx-amsdu-buffers-persisten.patch
+	0203-media-venus-msm8998-vote-the-bus-for-the-decode-load.patch
+	0204-drm-msm-dpu-cmd-mode-send-the-pageflip-event-at-rd_p.patch
+	0205-drm-msm-a5xx-use-the-vendor-hang-detect-threshold.patch
+	0206-input-touchscreen-ftm4-release-all-contacts-on-the-p.patch
+	0207-media-venus-vdec-implement-VIDIOC_G_PARM.patch
+	0208-power-supply-qcom_smbx-honour-the-Type-C-current-adv.patch
+	0209-media-venus-bound-the-system-error-recovery-retries.patch
+	0210-drm-msm-dpu-find-the-encoder-through-the-atomic-stat.patch
+	0211-arm64-dts-qcom-msm8998-give-the-a540-GPU-OPPs-the-ve.patch
+	0212-media-venus-msm8998-vote-the-bus-for-a-4k60-decode-l.patch
+	0213-drm-msm-BRINGUP-gpu_opp_adjust-raise-GPU-OPP-voltage.patch
+	0214-firmware-qcom-scm-Allow-QSEECOM-on-Google-Pixel-2-XL.patch
+	0215-firmware-qcom-scm-Add-QSEECOM-app-loading.patch
+	0216-firmware-qcom-scm-Add-QSEECOM-listener-support.patch
+	0217-dt-bindings-vendor-prefixes-Add-Fingerprint-Cards-AB.patch
+	0218-dt-bindings-misc-Add-FPC-fingerprint-sensor-behind-a.patch
+	0219-misc-Add-driver-for-FPC-fingerprint-sensors-behind-a.patch
+	0220-arm64-dts-qcom-msm8998-google-taimen-Add-the-fingerp.patch
+	0221-misc-Add-a-QSEE-listener-supplicant-transport.patch
+	0222-media-i2c-imx362-add-the-vendor-s-16-9-and-2x2-binne.patch
+	0223-misc-easel-mipi-let-sensors-retune-a-bypass-link-per.patch
+	0224-media-i2c-imx179-expose-the-video-and-binned-modes.patch
+	0225-media-i2c-imx362-run-the-binned-modes-at-the-vendor-.patch
+	0226-media-i2c-imx179-hold-back-the-binned-mode.patch
+	0227-dt-bindings-media-i2c-Add-ON-Semiconductor-LC898123F.patch
+	0228-media-i2c-Add-ON-Semiconductor-LC898123F40-OIS-contr.patch
+	0229-iio-proximity-vl53l0x-i2c-select-the-triggered-buffe.patch
+	0230-arm64-dts-qcom-msm8998-google-taimen-Add-camera-OIS-.patch
+	0231-iio-proximity-vl53l0x-i2c-identify-the-sensor-after-.patch
+	0232-media-i2c-lc898123f40-defer-probe-until-the-controll.patch
+	0233-media-venus-hfi_cmds-packetize-the-H.264-8x8-transfo.patch
+	0234-media-uapi-add-2X8_PADHI_LE-codes-for-the-other-10-b.patch
+	0235-media-qcom-camss-offer-unpacked-10-bit-on-RDI-for-ev.patch
+	0237-arm64-dts-qcom-msm8998-give-the-CPU-OPPs-the-vendor-.patch
+	0238-arm64-dts-qcom-msm8998-google-taimen-add-the-skin-th.patch
+	0239-arm64-dts-qcom-msm8998-google-taimen-wire-the-vendor.patch
+	0240-arm64-dts-qcom-msm8998-take-cpu-capacity-off-the-ven.patch
+	0242-Input-ftm4-add-keep_powered-so-resume-need-not-power.patch
+	0243-wifi-ath10k-trust-the-WMI-service-map-for-WoWLAN-on-.patch
+	0244-iio-qcom-smgr-give-the-wake-gestures-an-input-device.patch
+	0245-misc-easel-mipi-revive-Easel-off-the-resume-path.patch
+	0246-Input-ftm4-add-handover-to-give-the-touch-i2c-to-the.patch
+	0247-arm64-dts-qcom-msm8998-google-taimen-poll-the-skin-t.patch
+	0248-Input-ftm4-wake-the-system-on-a-double-tap.patch
+	0249-thermal-qcom-lmh-support-the-msm8998-limiter-thermal.patch
+	0250-arm64-dts-qcom-msm8998-add-the-TZ-DCVS-limiter.patch
+	0251-drm-msm-a5xx-enable-the-A540-s-on-die-limiter-and-fe.patch
+	0252-media-i2c-imx179-imx362-let-the-sensors-idle-after-p.patch
+	0253-Input-ftm4-add-gesture_test-to-arm-the-wake-gesture-.patch
+	0254-Input-ftm4-do-not-read-the-controller-from-the-wake-.patch
+	0255-Input-ftm4-stop-sensing-the-way-the-vendor-does.patch
+	0256-Input-ftm4-release-the-interrupt-on-handover-so-the-.patch
+	0257-Input-ftm4-follow-the-panel-so-the-SLPI-gets-the-con.patch
+	0258-arm64-dts-qcom-msm8998-google-taimen-make-the-touchs.patch
+	0259-arm64-dts-qcom-msm8998-give-CAMSS-the-TOP-GDSC-it-vo.patch
+	0260-drm-panel-lg-sw43402-send-display-on-after-the-first.patch
+	0261-drm-panel-lg-sw43402-record-why-the-msm-coupling-can.patch
+	0262-media-i2c-lc898214xd-sign-extend-the-hall-position-r.patch
+	0263-OnePlus-5T-fixes-carried-from-the-6.1-kernel.patch
+	0263-media-i2c-lc898214xd-expose-the-lens-travel-the-serv.patch
+	0264-arm64-dts-msm8998-oneplus-dumpling-board-for-7.3.patch
+	0265-drm-panel-add-samsung-s6e3fc1.patch
+	0266-arm64-dts-msm8998-oneplus-gpu-fixed-342mhz.patch
+"
+builddir="$srcdir/linux-$pkgver"
+
+prepare() {
+	default_prepare
+	cp "$srcdir/$_config" .config
+	# RPMSG_QCOM_SMD=y: as a module it drags the RPM clocks and regulators
+	# out of the kernel image, and nothing starts.
+	# QCOM_PD_MAPPER off: pd-mapper runs in user space, as on 6.1.
+	# The panel is built in, as on 6.1. MSM8998 uses DPU only, not MDP5.
+	# CPR3 and cpufreq stay off until the CPU frequency step.
+	./scripts/config --file .config \
+		--disable CONFIG_WATCHDOG \
+		--disable CONFIG_QCOM_CPR3 \
+		--disable CONFIG_ARM_QCOM_CPUFREQ_HW \
+		--disable CONFIG_QCOM_PD_MAPPER \
+		--enable CONFIG_RPMSG_QCOM_SMD \
+		--enable CONFIG_RELOCATABLE \
+		--enable CONFIG_PSTORE \
+		--enable CONFIG_PSTORE_RAM \
+		--enable CONFIG_PSTORE_CONSOLE \
+		--enable CONFIG_DRM_SIMPLEDRM \
+		--enable CONFIG_DRM_PANEL_SAMSUNG_S6E3FC1 \
+		--disable CONFIG_DRM_MSM_MDP5 \
+		--enable CONFIG_NVMEM_QCOM_QFPROM \
+		--enable CONFIG_RD_ZSTD \
+		--enable CONFIG_USB_CONFIGFS_ACM \
+		--enable CONFIG_USB_CONFIGFS_NCM \
+		--enable CONFIG_IIO_BUFFER \
+		--enable CONFIG_IIO_KFIFO_BUF \
+		--module CONFIG_IIO_QCOM_SMGR \
+		--enable CONFIG_SUSPEND
+	make ARCH="$_carch" olddefconfig
+}
+
+build() {
+	unset LDFLAGS
+	make ARCH="$_carch" CC="${CC:-gcc}" \
+		KBUILD_BUILD_VERSION="$((pkgrel + 1))-$_flavor"
+}
+
+package() {
+	mkdir -p "$pkgdir"/boot
+
+	make zinstall modules_install dtbs_install \
+		ARCH="$_carch" \
+		INSTALL_PATH="$pkgdir"/boot \
+		INSTALL_MOD_PATH="$pkgdir" \
+		INSTALL_MOD_STRIP=1 \
+		INSTALL_DTBS_PATH="$pkgdir"/boot/dtbs
+	rm -f "$pkgdir"/lib/modules/*/build "$pkgdir"/lib/modules/*/source
+
+	install -D "$builddir"/include/config/kernel.release \
+		"$pkgdir"/usr/share/kernel/$_flavor/kernel.release
+}
+
+sha512sums="SKIP"

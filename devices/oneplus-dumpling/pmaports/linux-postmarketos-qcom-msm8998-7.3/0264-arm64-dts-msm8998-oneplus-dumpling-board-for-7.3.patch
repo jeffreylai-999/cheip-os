@@ -1,0 +1,789 @@
+From: jeffreylai-999 <jeffreylai-999@users.noreply.github.com>
+Subject: [PATCH] arm64 dts msm8998 oneplus dumpling board for 7.3
+
+---
+
+diff --git a/arch/arm64/boot/dts/qcom/msm8998-oneplus-common.dtsi b/arch/arm64/boot/dts/qcom/msm8998-oneplus-common.dtsi
+index e6a69d942a4a4bc2f6db238cef82826c60be4134..b1eab2524015f96037fce5d48d45aeff4b46752f 100644
+--- a/arch/arm64/boot/dts/qcom/msm8998-oneplus-common.dtsi
++++ b/arch/arm64/boot/dts/qcom/msm8998-oneplus-common.dtsi
+@@ -9,12 +9,29 @@
+ /dts-v1/;
+ 
+ #include <dt-bindings/gpio/gpio.h>
++#include <dt-bindings/leds/common.h>
+ #include <dt-bindings/pinctrl/qcom,pmic-gpio.h>
++#include <dt-bindings/sound/qcom,q6afe.h>
++#include <dt-bindings/sound/qcom,q6asm.h>
+ #include "msm8998.dtsi"
+ #include "pm8005.dtsi"
+ #include "pm8998.dtsi"
+ #include "pmi8998.dtsi"
+ 
++/*
++ * Delete following upstream (msm8998.dtsi) reserved
++ * memory mappings which are different in this device.
++ */
++/delete-node/ &adsp_mem;
++/delete-node/ &mpss_mem;
++/delete-node/ &venus_mem;
++/delete-node/ &mba_mem;
++/delete-node/ &slpi_mem;
++/delete-node/ &ipa_fw_mem;
++/delete-node/ &ipa_gsi_mem;
++/delete-node/ &gpu_mem;
++/delete-node/ &wlan_msa_mem;
++
+ / {
+ 	/* Required for bootloader to select correct board */
+ 	qcom,msm-id = <292 0x20001>; /* 8998 v2.1 */
+@@ -45,10 +62,62 @@ framebuffer0: framebuffer@9d400000 {
+ 				 <&mmcc MDSS_PCLK0_CLK>,
+ 				 <&mmcc MDSS_ESC0_CLK>;
+ 			power-domains = <&mmcc MDSS_GDSC>;
++			status = "disabled";
+ 		};
+ 	};
+ 
+ 	reserved-memory {
++		// FIXME: https://patchwork.kernel.org/project/linux-arm-msm/patch/20220617122007.2307726-1-dsankouski@gmail.com/
++		/*
++		 * OnePlus' ADSP firmware requires 30 MiB in total, so increase the adsp_mem
++		 * region by 4 MiB to account for this while relocating the other now
++		 * conflicting memory nodes accordingly.
++		 */
++		adsp_mem: memory@8b200000 {
++			reg = <0x0 0x8b200000 0x0 0x1e00000>;
++			no-map;
++		};
++
++		mpss_mem: memory@8d000000 {
++			reg = <0x0 0x8d000000 0x0 0x7000000>;
++			no-map;
++		};
++
++		venus_mem: memory@94000000 {
++			reg = <0x0 0x94000000 0x0 0x500000>;
++			no-map;
++		};
++
++		mba_mem: memory@94500000 {
++			reg = <0x0 0x94500000 0x0 0x200000>;
++			no-map;
++		};
++
++		slpi_mem: memory@94700000 {
++			reg = <0x0 0x94700000 0x0 0xf00000>;
++			no-map;
++		};
++
++		ipa_fw_mem: memory@95600000 {
++			reg = <0x0 0x95600000 0x0 0x10000>;
++			no-map;
++		};
++
++		ipa_gsi_mem: memory@95610000 {
++			reg = <0x0 0x95610000 0x0 0x5000>;
++			no-map;
++		};
++
++		gpu_mem: memory@95615000 {
++			reg = <0x0 0x95615000 0x0 0x100000>;
++			no-map;
++		};
++
++		wlan_msa_mem: memory@95715000 {
++			reg = <0x0 0x95715000 0x0 0x100000>;
++			no-map;
++		};
++
+ 		/* Bootloader display framebuffer region */
+ 		cont_splash_mem: memory@9d400000 {
+ 			reg = <0x0 0x9d400000 0x0 0x2400000>;
+@@ -75,6 +144,7 @@ ipa_fws_region: ipa@f6800000 {
+ 			reg = <0x0 0xf6800000 0x0 0x5000>;
+ 			no-map;
+ 		};
++
+ 		zap_shader_region: gpu@f6900000 {
+ 			compatible = "shared-dma-pool";
+ 			reg = <0x0 0xf6900000 0x0 0x2000>;
+@@ -82,6 +152,26 @@ zap_shader_region: gpu@f6900000 {
+ 		};
+ 	};
+ 
++	/* not inside clocks {}: the kernel makes no device for a node in there */
++	div1_mclk: divclk1 {
++		compatible = "gpio-gate-clock";
++		pinctrl-0 = <&audio_mclk_pin>;
++		pinctrl-names = "default";
++		clocks = <&rpmcc RPM_SMD_DIV_CLK1>;
++		#clock-cells = <0>;
++		enable-gpios = <&pm8998_gpios 13 GPIO_ACTIVE_HIGH>;
++	};
++
++	blp637: battery {
++		compatible = "simple-battery";
++
++		charge-full-design-microamp-hours = <3300000>;
++		voltage-max-design-microvolt = <4370000>;
++		voltage-min-design-microvolt = <3700000>;
++		energy-full-design-microwatt-hours = <12700000>;
++		//operating-range-celsius = <0 45>;
++	};
++
+ 	gpio-keys {
+ 		compatible = "gpio-keys";
+ 		label = "Volume buttons";
+@@ -95,7 +185,7 @@ button-vol-down {
+ 			gpios = <&pm8998_gpios 5 GPIO_ACTIVE_LOW>;
+ 			linux,code = <KEY_VOLUMEDOWN>;
+ 			debounce-interval = <15>;
+-			wakeup-source;
++			wakeup-source; // TODO: remove?
+ 		};
+ 
+ 		button-vol-up {
+@@ -103,7 +193,7 @@ button-vol-up {
+ 			gpios = <&pm8998_gpios 6 GPIO_ACTIVE_LOW>;
+ 			linux,code = <KEY_VOLUMEUP>;
+ 			debounce-interval = <15>;
+-			wakeup-source;
++			wakeup-source; // TODO: remove?
+ 		};
+ 	};
+ 
+@@ -132,43 +222,55 @@ vph_pwr: vph-pwr-regulator {
+ 	};
+ };
+ 
++&apc_cprh {
++	status = "okay";
++};
++
++&cpufreq_hw {
++	status = "okay";
++};
++
+ /*
+- * OnePlus' ADSP firmware requires 30 MiB in total, so increase the adsp_mem
+- * region by 4 MiB to account for this while relocating the other now
+- * conflicting memory nodes accordingly.
++ * Only for kernels built without CPR3 and qcom-cpufreq-hw: Silver then stays
++ * at about 1555 MHz and Gold at 300 MHz, so Gold is the slow cluster.
++ * 1536 * 300 / 1555 = 296. Drop this when CPU frequency scaling is enabled.
+  */
+-&adsp_mem {
+-	reg = <0x0 0x8b200000 0x0 0x1e00000>;
++&cpu0 {
++	capacity-dmips-mhz = <1024>;
+ };
+-&mpss_mem {
+-	reg = <0x0 0x8d000000 0x0 0x7000000>;
+-};
+-&venus_mem {
+-	reg = <0x0 0x94000000 0x0 0x500000>;
++
++&cpu1 {
++	capacity-dmips-mhz = <1024>;
+ };
+-&mba_mem {
+-	reg = <0x0 0x94500000 0x0 0x200000>;
++
++&cpu2 {
++	capacity-dmips-mhz = <1024>;
+ };
+-&slpi_mem {
+-	reg = <0x0 0x94700000 0x0 0xf00000>;
++
++&cpu3 {
++	capacity-dmips-mhz = <1024>;
+ };
+-&ipa_fw_mem {
+-	reg = <0x0 0x95600000 0x0 0x10000>;
++
++&cpu4 {
++	capacity-dmips-mhz = <296>;
+ };
+-&ipa_gsi_mem {
+-	reg = <0x0 0x95610000 0x0 0x5000>;
++
++&cpu5 {
++	capacity-dmips-mhz = <296>;
+ };
+-&gpu_mem {
+-	reg = <0x0 0x95615000 0x0 0x100000>;
++
++&cpu6 {
++	capacity-dmips-mhz = <296>;
+ };
+-&wlan_msa_mem {
+-	reg = <0x0 0x95715000 0x0 0x100000>;
++
++&cpu7 {
++	capacity-dmips-mhz = <296>;
+ };
+ 
+ &blsp1_i2c5 {
+ 	status = "okay";
+ 
+-	touchscreen@20 {
++	rmi4_i2c: touchscreen@20 {
+ 		compatible = "syna,rmi4-i2c";
+ 		reg = <0x20>;
+ 		#address-cells = <1>;
+@@ -201,6 +303,12 @@ rmi4_f12: rmi4-f12@12 {
+ 	};
+ };
+ 
++&blsp1_i2c5_sleep {
++	/delete-property/ bias-pull-up;
++	/* Configure a no-pull on TP I2C sleep to match downstream. */
++	bias-disable;
++};
++
+ &blsp1_i2c6 {
+ 	status = "okay";
+ 
+@@ -233,7 +341,7 @@ bluetooth {
+ };
+ 
+ &blsp1_uart3_on {
+-	rx-pins {
++	rx {
+ 		/delete-property/ bias-disable;
+ 		/*
+ 		 * Configure a pull-up on 46 (RX). This is needed to
+@@ -244,7 +352,7 @@ rx-pins {
+ 		bias-pull-up;
+ 	};
+ 
+-	cts-pins {
++	cts {
+ 		/delete-property/ bias-disable;
+ 		/*
+ 		 * Configure a pull-down on 47 (CTS) to match the pull
+@@ -254,10 +362,46 @@ cts-pins {
+ 	};
+ };
+ 
++&blsp2_i2c1 {
++	status = "okay";
++
++	fuel-gauge@55 {
++		compatible = "ti,bq27411";
++		reg = <0x55>;
++
++		monitored-battery = <&blp637>;
++	};
++};
++
++&blsp2_i2c3 {
++	status = "disabled";
++
++	audio-codec@36 {
++		compatible = "nxp,tfa9890";
++		reg = <0x36>;
++
++		/*
++		 * vddd-supply = <&vreg_bob>;
++		 * vreg_l20a_2p95? 2950000->2960000 mV @ 200->800000 mA?
++		 */
++
++		sound-name-prefix = "Mono Speaker";
++		#sound-dai-cells = <0>;
++		status = "disabled";
++	};
++};
++
+ &blsp2_uart1 {
+ 	status = "okay";
+ };
+ 
++&ipa {
++	status = "okay";
++
++	memory-region = <&ipa_fws_region>; // ipa_fw_mem? ipa_gsi_mem?
++	firmware-name = "qcom/msm8998/oneplus/ipa_fws.mbn";
++};
++
+ &pm8005_regulators {
+ 	/* VDD_GFX supply */
+ 	pm8005_s1: s1 {
+@@ -269,7 +413,19 @@ pm8005_s1: s1 {
+ 	};
+ };
+ 
++&lpass_q6_smmu {
++	qcom,bypass-cbndx = /bits/ 8 <11>;
++	qcom,reset-nodisable-cbs = /bits/ 8 <12>;
++	status = "okay";
++};
++
+ &pm8998_gpios {
++	audio_mclk_pin: audio-mclk-pin-active-state {
++		pins = "gpio13";
++		function = "func2";
++		power-source = <0>;
++	};
++
+ 	vol_keys_default: vol-keys-state {
+ 		pins = "gpio5", "gpio6";
+ 		function = "normal";
+@@ -279,6 +435,64 @@ vol_keys_default: vol-keys-state {
+ 	};
+ };
+ 
++&pmi8998_flash {
++	status = "okay";
++
++	/* The two rear LEDs, driven together so that one switch lights both */
++	led-0 {
++		function = LED_FUNCTION_FLASH;
++		color = <LED_COLOR_ID_WHITE>;
++		led-sources = <1>, <2>;
++		/* Torch: 100 mA a channel. Android uses 300 mA, 500 mA at most */
++		led-max-microamp = <200000>;
++		/* Flash: 500 mA a channel. Android uses 1 A */
++		flash-max-microamp = <1000000>;
++		flash-max-timeout-us = <1280000>;
++	};
++};
++
++/*
++ * 7.3: mainline pmi8998.dtsi has no haptics node and no driver
++ * (qcom,pmi8998-haptics came from the 6.1 fork). The node is kept here
++ * until the driver is ported; without the driver it is simply unused.
++ */
++&pmi8998_lsid1 {
++	pmi8998_haptics: haptics@c000 {
++		compatible = "qcom,pmi8998-haptics";
++		reg = <0xc000>;
++
++		interrupts = <0x3 0xc0 0x0 IRQ_TYPE_EDGE_BOTH>,
++			     <0x3 0xc0 0x1 IRQ_TYPE_EDGE_BOTH>;
++		interrupt-names = "short", "play";
++
++		qcom,wave-play-rate-us = <4255>;
++	};
++};
++
++&pmi8998_charger {
++	status = "okay";
++
++	monitored-battery = <&blp637>;
++};
++
++&pmi8998_rradc {
++	status = "okay";
++};
++
++&q6asmdai {
++	dai@0 {
++		reg = <0>;
++	};
++
++	dai@1 {
++		reg = <1>;
++	};
++
++	dai@2 {
++		reg = <2>;
++	};
++};
++
+ &qusb2phy {
+ 	status = "okay";
+ 
+@@ -288,7 +502,7 @@ &qusb2phy {
+ };
+ 
+ &rpm_requests {
+-	regulators-0 {
++	pm8998-regulators {
+ 		compatible = "qcom,rpm-pm8998-regulators";
+ 
+ 		vdd_s1-supply = <&vph_pwr>;
+@@ -477,7 +691,7 @@ vreg_l28_3p0: l28 {
+ 		vreg_lvs2a_1p8: lvs2 { };
+ 	};
+ 
+-	regulators-1 {
++	pmi8998-regulators {
+ 		compatible = "qcom,rpm-pmi8998-regulators";
+ 
+ 		vdd_bob-supply = <&vph_pwr>;
+@@ -489,38 +703,309 @@ vreg_bob: bob {
+ 	};
+ };
+ 
++&remoteproc_adsp {
++	status = "okay";
++
++	firmware-name = "qcom/msm8998/oneplus/adsp.mbn";
++};
++
++&remoteproc_mss {
++	status = "okay";
++
++	firmware-name = "qcom/msm8998/oneplus/mba.mbn", "qcom/msm8998/oneplus/modem.mbn";
++};
++
++&remoteproc_slpi {
++	status = "okay";
++
++	firmware-name = "qcom/msm8998/oneplus/slpi_v2.mbn";
++};
++
++&mdss {
++	status = "okay";
++};
++
++&mdss_mdp {
++	status = "okay";
++};
++
++&mdss_dsi0 {
++	#address-cells = <1>;
++	#size-cells = <0>;
++	status = "okay";
++
++	vdd-supply = <&vreg_l1a_0p875>;
++	vdda-supply = <&vreg_l2a_1p2>;
++
++	panel: panel@0 {
++		reg = <0>;
++
++		reset-gpios = <&tlmm 94 GPIO_ACTIVE_LOW>;
++		disp-te-gpios = <&tlmm 11 GPIO_ACTIVE_LOW>;
++
++		vddio-supply = <&vreg_l14a_1p88>; // TODO: Could this be moved under dsi0?
++
++		pinctrl-names = "default";
++		pinctrl-0 = <&panel_reset_n &disp_en_default &mdp_vsync_n>;
++
++		port {
++			panel_in: endpoint {
++				remote-endpoint = <&mdss_dsi0_out>;
++			};
++		};
++	};
++};
++
++&mdss_dsi0_phy {
++	status = "okay";
++	vdds-supply = <&vreg_l1a_0p875>;
++};
++
++&mdss_dsi0_out {
++	remote-endpoint = <&panel_in>;
++	data-lanes = <0 1 2 3>;
++};
++
++/* Adreno 540 GPU */
++&gpucc {
++	status = "okay";
++};
++
++&gpu_mem {
++	compatible = "shared-dma-pool";
++};
++
++&adreno_gpu {
++	status = "okay";
++	/*
++	 * The OnePlus kernel wants VDDMX at SVS for 180-414 MHz; the a5xx
++	 * driver casts no vote of its own, so set a default one.
++	 */
++	required-opps = <&rpmpd_opp_svs>;
++
++	zap-shader {
++		memory-region = <&zap_shader_region>; // gpu_mem?
++		firmware-name = "qcom/msm8998/oneplus/a540_zap.mbn";
++	};
++
++	/*
++	 * GPU CPR is not supported, so VDD_GFX (pm8005_s1) stays at 988 mV.
++	 * The OnePlus kernel's ceiling for 342 MHz is 772 mV, so this rail
++	 * voltage is enough and is not changed here. A single OPP is kept on
++	 * purpose: the GPU PLL is never reprogrammed while rendering.
++	 */
++	opp-table {
++		/delete-node/ opp-710000097;
++		/delete-node/ opp-670000048;
++		/delete-node/ opp-596000097;
++		/delete-node/ opp-515000097;
++		/delete-node/ opp-414000000;
++		/delete-node/ opp-257000000;
++	};
++};
++
++&adreno_smmu {
++	status = "okay";
++};
++
++/*
++ * HACK: Shoot GPU voltage high to stabilize Adreno 540 at high frequencies
++ *       until the GPU CPR is brought up.
++ */
++&pm8005_s1 {
++	regulator-min-microvolt = <988000>; /* 0,524V -> 0,988V */
++	//regulator-max-microvolt = <1100000>;
++};
++
++&slimbam {
++	status = "okay";
++};
++
++/*
++ * 7.3 (porthole SoC nodes): the NGD controller is &slim itself and the
++ * devices sit under a slim@1 child with two address cells, as on taimen.
++ * The 6.1 fork had &slim_ngd (ngd@1). The fork also listed four BAM pipes
++ * (rx, tx, tx2, rx2) and qcom,apps-ch-pipes/qcom,ea-pc; porthole has two.
++ * Check this in the sound step (repo 0020).
++ */
++&slim {
++	status = "okay";
++
++	slim@1 {
++		reg = <1>;
++		#address-cells = <2>;
++		#size-cells = <0>;
++
++	tasha_ifd: ifd@0,0 {
++		compatible = "slim217,1a0";
++		reg = <0 0>;
++	};
++
++	wcd9335: codec@1,0 {
++		compatible = "slim217,1a0";
++		reg = <1 0>;
++
++		clock-names = "mclk", "slimbus";
++		clocks = <&div1_mclk>, <&rpmcc RPM_SMD_LN_BB_CLK1>;
++		#clock-cells = <0>;
++
++		pinctrl-names = "default";
++		pinctrl-0 = <&cdc_reset_n &wcd_int_n>;
++
++		interrupt-parent = <&tlmm>;
++		interrupts = <54 IRQ_TYPE_LEVEL_HIGH>;
++		interrupt-names = "intr1";
++		interrupt-controller;
++		#interrupt-cells = <1>;
++
++		reset-gpios = <&tlmm 64 GPIO_ACTIVE_HIGH>;
++		slim-ifc-dev = <&tasha_ifd>;
++
++		vdd-buck-supply = <&vreg_s4a_1p8>;
++		vdd-buck-sido-supply = <&vreg_s4a_1p8>;
++		vdd-tx-supply = <&vreg_s4a_1p8>;
++		vdd-rx-supply = <&vreg_s4a_1p8>;
++		vdd-io-supply = <&vreg_s4a_1p8>;
++
++		#sound-dai-cells = <1>;
++	};
++	};
++};
++
++/* 7.3: the SoC dtsi has no empty sound node (the 6.1 fork had one) */
++/ {
++	sound: sound {
++	};
++};
++
++/* Headphone jack only. The TFA9891 speaker amplifier stays disabled. */
++&sound {
++	compatible = "qcom,msm8998-sndcard";
++	model = "OnePlus 5";
++	audio-routing = "RX_BIAS", "MCLK",
++			"AMIC2", "MIC BIAS2",
++			"MM_DL1", "MultiMedia1 Playback",
++			"MM_DL2", "MultiMedia2 Playback",
++			"MultiMedia3 Capture", "MM_UL3";
++
++	mm1-dai-link {
++		link-name = "MultiMedia1";
++		cpu {
++			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA1>;
++		};
++	};
++
++	mm2-dai-link {
++		link-name = "MultiMedia2";
++		cpu {
++			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA2>;
++		};
++	};
++
++	mm3-dai-link {
++		link-name = "MultiMedia3";
++		cpu {
++			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA3>;
++		};
++	};
++
++	slim-dai-link {
++		link-name = "SLIM Playback";
++		cpu {
++			sound-dai = <&q6afedai SLIMBUS_0_RX>;
++		};
++		platform {
++			sound-dai = <&q6routing>;
++		};
++		codec {
++			sound-dai = <&wcd9335 0>;
++		};
++	};
++
++	slimcap-dai-link {
++		link-name = "SLIM Capture";
++		cpu {
++			sound-dai = <&q6afedai SLIMBUS_0_TX>;
++		};
++		platform {
++			sound-dai = <&q6routing>;
++		};
++		codec {
++			sound-dai = <&wcd9335 1>;
++		};
++	};
++};
++
+ &tlmm {
+ 	gpio-reserved-ranges = <0 4>, <81 4>;
+ 
+-	hall_sensor_default: hall-sensor-default-state {
++	wcd_int_n: wcd-int-n {
++		pins = "gpio54";
++		function = "gpio";
++		bias-pull-down;
++		drive-strength = <2>;
++		input-enable;
++	};
++
++	cdc_reset_n: cdc-reset-n {
++		pins = "gpio64";
++		function = "gpio";
++		bias-pull-down;
++		drive-strength = <16>;
++		output-high;
++	};
++
++	disp_en_default: disp-en {
++		pins = "gpio62";
++		function = "gpio";
++		drive-strength = <8>;
++		bias-disable;
++	};
++
++	panel_reset_n: panel-rst-n {
++		pins = "gpio94";
++		function = "gpio";
++		drive-strength = <8>;
++		bias-disable;
++	};
++
++	mdp_vsync_n: mdp-vsync-n {
++		pins = "gpio11";
++		function = "mdp_vsync_a";
++		drive-strength = <2>;
++		bias-pull-down;
++	};
++
++	hall_sensor_default: hall-sensor-default {
+ 		pins = "gpio124";
+ 		function = "gpio";
+ 		drive-strength = <2>;
+ 		bias-disable;
++		input-enable;
+ 	};
+ 
+-	ts_int_active: ts-int-active-state {
++	ts_int_active: ts-int-active {
+ 		pins = "gpio125";
+ 		function = "gpio";
+ 		drive-strength = <8>;
+ 		bias-pull-up;
+ 	};
+ 
+-	ts_reset_active: ts-reset-active-state {
++	ts_reset_active: ts-reset-active {
+ 		pins = "gpio89";
+ 		function = "gpio";
+ 		drive-strength = <8>;
+ 		bias-pull-up;
+ 	};
+ 
+-	nfc_int_active: nfc-int-active-state {
++	nfc_int_active: nfc-int-active {
+ 		pins = "gpio92";
+ 		function = "gpio";
+ 		drive-strength = <6>;
+ 		bias-pull-up;
+ 	};
+ 
+-	nfc_enable_active: nfc-enable-active-state {
++	nfc_enable_active: nfc-enable-active {
+ 		pins = "gpio12", "gpio116";
+ 		function = "gpio";
+ 		drive-strength = <6>;
+@@ -534,7 +1019,6 @@ &ufshc {
+ 	vcc-supply = <&vreg_l20a_2p95>;
+ 	vccq-supply = <&vreg_l26a_1p2>;
+ 	vccq2-supply = <&vreg_s4a_1p8>;
+-	vdd-hba-supply = <&vreg_l26a_1p2>;
+ 	vcc-max-microamp = <750000>;
+ 	vccq-max-microamp = <560000>;
+ 	vccq2-max-microamp = <750000>;
+@@ -545,6 +1029,7 @@ &ufsphy {
+ 
+ 	vdda-phy-supply = <&vreg_l1a_0p875>;
+ 	vdda-pll-supply = <&vreg_l2a_1p2>;
++	vddp-ref-clk-supply = <&vreg_l26a_1p2>;
+ };
+ 
+ &usb3 {
+@@ -567,7 +1052,7 @@ &usb3_dwc3 {
+ };
+ 
+ &wifi {
+-	/* Leave disabled until MSS is functional */
++	status = "okay";
+ 	vdd-0.8-cx-mx-supply = <&vreg_l5a_0p8>;
+ 	vdd-1.8-xo-supply = <&vreg_l7a_1p8>;
+ 	vdd-1.3-rfa-supply = <&vreg_l17a_1p3>;
+diff --git a/arch/arm64/boot/dts/qcom/msm8998-oneplus-dumpling.dts b/arch/arm64/boot/dts/qcom/msm8998-oneplus-dumpling.dts
+index 5d0dabbaee4e2969f26aa6034a7866d7615dfcad..3ebc46ec9802c77164d224597942887856588722 100644
+--- a/arch/arm64/boot/dts/qcom/msm8998-oneplus-dumpling.dts
++++ b/arch/arm64/boot/dts/qcom/msm8998-oneplus-dumpling.dts
+@@ -24,3 +24,29 @@ &framebuffer0 {
+ &rmi4_f12 {
+ 	touchscreen-y-mm = <137>;
+ };
++
++/* Display */
++&panel {
++	compatible = "samsung,s6e3fc1";
++};
++
++/*
++ * This battery pack carries a bq27541-type gauge, not the bq27411 assumed in
++ * the common file. The gauge is in the pack, so other units may differ.
++ */
++&blsp2_i2c1 {
++	fuel-gauge@55 {
++		compatible = "ti,bq27541";
++	};
++};
++
++/* The sound card name selects the ALSA UCM profile */
++&sound {
++	model = "OnePlus 5T";
++};
++
++/* Both headphone jack switches are normally open (stock: mbhc-*-swh = 1) */
++&wcd9335 {
++	qcom,hphl-jack-type-normally-open;
++	qcom,gnd-jack-type-normally-open;
++};

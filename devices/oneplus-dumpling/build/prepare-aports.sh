@@ -12,6 +12,7 @@ for pkg in \
 	pd-mapper \
 	sns-reg \
 	linux-postmarketos-qcom-msm8998 \
+	linux-postmarketos-qcom-msm8998-7.3 \
 	soc-qcom-msm8998 \
 	firmware-oneplus-msm8998 \
 	device-oneplus-dumpling
