@@ -3500,7 +3500,7 @@ pub fn wire(ui: &AppWindow, store: Store, now: NaiveDateTime, live: bool) -> Sha
         g.set_screen(ScreenId::Home);
         g.set_app_open(true);
         // TEST ONLY (frame log): when an app opens, to line up with the frames
-        eprintln!("cheip-frame-mark open {} {:.1}", id, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64() * 1000.).unwrap_or(0.));
+        eprintln!("cheip-frame-mark open {} {:.1}", g.get_app_id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64() * 1000.).unwrap_or(0.));
         push_recents(&ui, &s);
         // the open-app line on the home, after the opening animation
         slint::Timer::single_shot(std::time::Duration::from_millis(900), || {
