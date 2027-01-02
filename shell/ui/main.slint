@@ -195,7 +195,9 @@ export component AppWindow inherits Window {
         // Lite hides it at once; on the GPU only once the window has fully grown
         // and is not being dragged or easing back from a drag
         visible: root.awake && !root.under-controls && !(Shell.app-open && !root.dragging && (Theme.lite || (host.t > 0.999 && host.dp < 0.001))) && !(DetoxG.active && !Shell.app-open);
-        cache-rendering-hint: root.controls-moving && !host.moving;
+        // TEST: also while an app window opens, closes or is dragged: the home
+        // does not change then, so draw it once into a picture and reuse it
+        cache-rendering-hint: (root.controls-moving && !host.moving) || host.moving;
         // No scaling of the home while an app opens or closes: a scale that
         // changes every frame makes Skia rasterize every label and icon again
         // at a new size, on the CPU (open and close at about 5 fps, 0.4.93).
