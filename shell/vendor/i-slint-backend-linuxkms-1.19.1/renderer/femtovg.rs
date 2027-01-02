@@ -195,6 +195,7 @@ impl crate::fullscreenwindowadapter::FullscreenRenderer for FemtoVGRendererAdapt
             rotation.translation_after_rotation(self.size),
             self.size,
         )?;
+        _frame.rendered();
         if matches!(outcome, DrawOutcome::Success) {
             self.gbm_display.present()?;
         }
