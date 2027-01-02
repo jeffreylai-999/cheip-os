@@ -1,0 +1,153 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jeffreylai-999 <jeffreylai-999@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 14:30:00 +0800
+Subject: [PATCH 4/4] arm64: dts: qcom: msm8998-oneplus: enable the TFA9890
+ loudspeaker
+
+The speaker amplifier at 0x36 on blsp2_i2c3 reads revision 0x80 on a
+OnePlus 5T, so it is a TFA9890 and the existing "nxp,tfa9890" is right
+(the stock device tree says tfa9891). Enable it:
+
+- audio-codec@36: label speaker_amp, a pin state that holds the reset
+  line (GPIO 49, active high) low, since the binding has no reset-gpios.
+  No vddd-supply: the stock "bob_power" is a 3.3 V rail, not VDDD.
+- q6afedai dai@22 (QUATERNARY_MI2S_RX) on SD1, as stock
+  qcom,msm-mi2s-rx-lines = <2>.
+- QUAT MI2S pins: GPIO 58/59 (bit clock, word select) and 61 (SD1) to
+  qua_mi2s, 8 mA, no bias, as stock. GPIO 57 (MCLK) is not used, and
+  GPIO 60 (SD0, feedback from the amplifier) is left for later.
+- A "Speaker Playback" back end link QUAT_MI2S_RX -> speaker_amp.
+
+The gain on this port is limited by the msm8998 machine driver. Route
+it with 'QUAT_MI2S_RX Audio Mixer MultiMedia2'.
+
+UNTESTED on a phone.
+---
+ .../boot/dts/qcom/msm8998-oneplus-common.dtsi | 75 ++++++++++++++++---
+ 1 file changed, 64 insertions(+), 11 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/msm8998-oneplus-common.dtsi b/arch/arm64/boot/dts/qcom/msm8998-oneplus-common.dtsi
+index 97a010cee..0504641ce 100644
+--- a/arch/arm64/boot/dts/qcom/msm8998-oneplus-common.dtsi
++++ b/arch/arm64/boot/dts/qcom/msm8998-oneplus-common.dtsi
+@@ -373,26 +373,30 @@ fuel-gauge@55 {
+ 	};
+ };
+ 
+-/*
+- * The bus only, so the amplifier can be identified with a read-only
+- * check. The amplifier node below stays disabled.
+- */
+ &blsp2_i2c3 {
+ 	status = "okay";
+ 
+ 	/*
+-	 * The stock OnePlus 5/5T kernel describes this as nxp,tfa9891 with
+-	 * reset on GPIO 49 (active high), interrupt on GPIO 50 and the BOB
+-	 * regulator as "bob_power". Mainline tfa989x has no TFA9891 support
+-	 * yet, so the node must stay disabled.
++	 * Loudspeaker amplifier. The stock OnePlus 5/5T device tree calls it
++	 * nxp,tfa9891, but the chip in a OnePlus 5T answers revision 0x80,
++	 * a TFA9890. tfa989x runs it with the CoolFlux DSP bypassed, so there
++	 * is no speaker protection: the machine driver limits the gain.
++	 *
++	 * Reset is GPIO 49, active high (the stock driver pulses it and leaves
++	 * it low); the binding has no reset-gpios, so a pin state holds it low.
++	 * The interrupt on GPIO 50 is not used. The stock "bob_power" supply is
++	 * not VDDD (BOB is 3.3 V, VDDD is 1.8 V) and BOB stays on for the LDOs
++	 * it feeds, so no supply is listed.
+ 	 */
+-	audio-codec@36 {
++	speaker_amp: audio-codec@36 {
+ 		compatible = "nxp,tfa9890";
+ 		reg = <0x36>;
+ 
++		pinctrl-names = "default";
++		pinctrl-0 = <&speaker_amp_reset_n>;
++
+ 		sound-name-prefix = "Mono Speaker";
+ 		#sound-dai-cells = <0>;
+-		status = "disabled";
+ 	};
+ };
+ 
+@@ -472,6 +476,14 @@ &pmi8998_rradc {
+ 	status = "okay";
+ };
+ 
++&q6afedai {
++	/* Loudspeaker amplifier: data out on SD1 (stock qcom,msm-mi2s-rx-lines = <2>) */
++	dai@22 {
++		reg = <QUATERNARY_MI2S_RX>;
++		qcom,sd-lines = <1>;
++	};
++};
++
+ &q6asmdai {
+ 	dai@0 {
+ 		reg = <0>;
+@@ -854,10 +866,13 @@ wcd9335: codec@1 {
+ 	};
+ };
+ 
+-/* Headphone jack only. The TFA9891 speaker amplifier stays disabled. */
++/* Headphone jack (WCD9335 on SLIMbus) and loudspeaker (TFA9890 on QUAT MI2S) */
+ &sound {
+ 	compatible = "qcom,msm8998-sndcard";
+ 	model = "OnePlus 5";
++
++	pinctrl-names = "default";
++	pinctrl-0 = <&quat_mi2s_active &quat_mi2s_sd1_active>;
+ 	audio-routing = "RX_BIAS", "MCLK",
+ 			"AMIC2", "MIC BIAS2",
+ 			"MM_DL1", "MultiMedia1 Playback",
+@@ -910,11 +925,49 @@ codec {
+ 			sound-dai = <&wcd9335 1>;
+ 		};
+ 	};
++
++	speaker-dai-link {
++		link-name = "Speaker Playback";
++		cpu {
++			sound-dai = <&q6afedai QUATERNARY_MI2S_RX>;
++		};
++		platform {
++			sound-dai = <&q6routing>;
++		};
++		codec {
++			sound-dai = <&speaker_amp>;
++		};
++	};
+ };
+ 
+ &tlmm {
+ 	gpio-reserved-ranges = <0 4>, <81 4>;
+ 
++	/* QUAT MI2S bit clock (58) and word select (59), as stock "quat_mi2s_active" */
++	quat_mi2s_active: quat-mi2s-active-state {
++		pins = "gpio58", "gpio59";
++		function = "qua_mi2s";
++		drive-strength = <8>;
++		bias-disable;
++	};
++
++	/* QUAT MI2S SD1 (61), data to the speaker amplifier */
++	quat_mi2s_sd1_active: quat-mi2s-sd1-active-state {
++		pins = "gpio61";
++		function = "qua_mi2s";
++		drive-strength = <8>;
++		bias-disable;
++	};
++
++	/* TFA9890 reset, active high: keep it out of reset */
++	speaker_amp_reset_n: speaker-amp-reset-n-state {
++		pins = "gpio49";
++		function = "gpio";
++		drive-strength = <2>;
++		bias-disable;
++		output-low;
++	};
++
+ 	wcd_int_n: wcd-int-n {
+ 		pins = "gpio54";
+ 		function = "gpio";

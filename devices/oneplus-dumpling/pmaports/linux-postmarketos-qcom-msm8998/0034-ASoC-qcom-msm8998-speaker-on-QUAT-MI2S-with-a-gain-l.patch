@@ -1,0 +1,242 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jeffreylai-999 <jeffreylai-999@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 14:30:00 +0800
+Subject: [PATCH 3/4] ASoC: qcom: msm8998: speaker on QUAT MI2S with a gain
+ limit
+
+The OnePlus 5 and 5T have their loudspeaker amplifier on the quaternary
+MI2S port (stock Android: LPASS_BE_QUAT_MI2S_RX, SoC is clock master,
+no MCLK, 48 kHz S16 stereo). Today the machine driver starts no clock
+for QUATERNARY_MI2S_RX and prints "invalid dai id".
+
+Start the QUAD_MI2S_IBIT bit clock at 1.536 MHz (48000 x 16 x 2) in
+startup() with the SoC as bit clock and frame provider, and stop it in
+shutdown(), counted in case the TX side is added later.
+
+The amplifier (TFA9890, tfa989x driver) runs with its DSP bypassed: no
+speaker protection and no volume control in the chip. Limit the gain on
+QUATERNARY_MI2S_RX in the ADSP with q6routing_limit_port_gain() to
+-20 dB (linear Q13 819). The speaker_max_db module parameter can lower
+the limit down to -60 dB, never raise it. Add a "Speaker Playback
+Volume" control from mute and -59 dB up to the limit in 1 dB steps; its
+range ends at the limit, values above it are rejected, and q6routing
+clamps again. It starts at -59 dB.
+
+UNTESTED on a phone.
+---
+ sound/soc/qcom/msm8998.c | 156 ++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 155 insertions(+), 1 deletion(-)
+
+diff --git a/sound/soc/qcom/msm8998.c b/sound/soc/qcom/msm8998.c
+index 0a87a8bb3..d226910bf 100644
+--- a/sound/soc/qcom/msm8998.c
++++ b/sound/soc/qcom/msm8998.c
+@@ -16,10 +16,12 @@
+ #include <sound/pcm_params.h>
+ #include <sound/jack.h>
+ #include <sound/soc.h>
++#include <sound/tlv.h>
+ #include <linux/soundwire/sdw.h>
+ #include <uapi/linux/input-event-codes.h>
+ #include "common.h"
+ #include "qdsp6/q6afe.h"
++#include "qdsp6/q6routing.h"
+ 
+ #define DRIVER_NAME		"msm8998"
+ #define DEFAULT_SAMPLE_RATE_48K	48000
+@@ -34,12 +36,43 @@
+ #define SLIM_MAX_RX_PORTS	13
+ #define WCD934X_DEFAULT_MCLK_RATE 9600000
+ 
++/*
++ * Loudspeaker on QUATERNARY_MI2S_RX (OnePlus 5/5T: NXP TFA9890 in DSP
++ * bypass, no speaker protection firmware). Its gain is set in the ADSP,
++ * after the mixer, and can never be above SPK_GAIN_CEIL_DB. The module
++ * parameter can only make the limit lower; nothing else can raise it.
++ */
++#define SPK_GAIN_CEIL_DB	(-20)
++#define SPK_GAIN_MIN_DB		(-60)
++#define SPK_VOL_DEFAULT		1	/* -59 dB */
++
++static int speaker_max_db = SPK_GAIN_CEIL_DB;
++module_param(speaker_max_db, int, 0444);
++MODULE_PARM_DESC(speaker_max_db,
++		 "Loudspeaker gain limit in dB, -60 to -20 (default -20, never higher)");
++
++/* round(8192 * 10^(dB / 20)) for dB = -60 ... -20, in 1 dB steps */
++static const u16 spk_gain_q13[] = {
++	8, 9, 10, 12, 13, 15, 16, 18, 21, 23,
++	26, 29, 33, 37, 41, 46, 52, 58, 65, 73,
++	82, 92, 103, 116, 130, 146, 163, 183, 206, 231,
++	259, 291, 326, 366, 411, 461, 517, 580, 651, 730,
++	819,
++};
++static_assert(ARRAY_SIZE(spk_gain_q13) == SPK_GAIN_CEIL_DB - SPK_GAIN_MIN_DB + 1);
++
++/* 0 = mute, then -59 dB in 1 dB steps up to the limit */
++static const DECLARE_TLV_DB_SCALE(spk_vol_tlv, SPK_GAIN_MIN_DB * 100, 100, 1);
++
+ struct msm8998_snd_data {
+ 	struct snd_soc_jack jack;
+ 	bool jack_setup;
+ 	bool stream_prepared[AFE_PORT_MAX];
+ 	struct snd_soc_card *card;
+ 	uint32_t quat_tdm_clk_count;
++	uint32_t quat_mi2s_clk_count;
++	int spk_vol_max;	/* highest control value, the limit */
++	int spk_vol;		/* control value, 0 ... spk_vol_max */
+ 	struct sdw_stream_runtime *sruntime[AFE_PORT_MAX];
+ };
+ 
+@@ -194,6 +227,101 @@ static int msm8998_snd_hw_params(struct snd_pcm_substream *substream,
+ 	return ret;
+ }
+ 
++static u16 msm8998_spk_vol_to_q13(int val)
++{
++	if (val <= 0)
++		return 0;
++	if (val >= ARRAY_SIZE(spk_gain_q13))
++		val = ARRAY_SIZE(spk_gain_q13) - 1;
++
++	return spk_gain_q13[val];
++}
++
++static int msm8998_spk_vol_info(struct snd_kcontrol *kcontrol,
++				struct snd_ctl_elem_info *uinfo)
++{
++	struct snd_soc_card *card = snd_kcontrol_chip(kcontrol);
++	struct msm8998_snd_data *pdata = snd_soc_card_get_drvdata(card);
++
++	uinfo->type = SNDRV_CTL_ELEM_TYPE_INTEGER;
++	uinfo->count = 1;
++	uinfo->value.integer.min = 0;
++	uinfo->value.integer.max = pdata->spk_vol_max;
++
++	return 0;
++}
++
++static int msm8998_spk_vol_get(struct snd_kcontrol *kcontrol,
++			       struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_card *card = snd_kcontrol_chip(kcontrol);
++	struct msm8998_snd_data *pdata = snd_soc_card_get_drvdata(card);
++
++	ucontrol->value.integer.value[0] = pdata->spk_vol;
++
++	return 0;
++}
++
++static int msm8998_spk_vol_put(struct snd_kcontrol *kcontrol,
++			       struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_card *card = snd_kcontrol_chip(kcontrol);
++	struct msm8998_snd_data *pdata = snd_soc_card_get_drvdata(card);
++	long val = ucontrol->value.integer.value[0];
++	int ret;
++
++	if (val < 0 || val > pdata->spk_vol_max)
++		return -EINVAL;
++	if (val == pdata->spk_vol)
++		return 0;
++
++	ret = q6routing_set_port_gain(QUATERNARY_MI2S_RX,
++				      msm8998_spk_vol_to_q13(val));
++	if (ret)
++		return ret;
++	pdata->spk_vol = val;
++
++	return 1;
++}
++
++static const struct snd_kcontrol_new msm8998_spk_controls[] = {
++	{
++		.iface = SNDRV_CTL_ELEM_IFACE_MIXER,
++		.name = "Speaker Playback Volume",
++		.access = SNDRV_CTL_ELEM_ACCESS_READWRITE |
++			  SNDRV_CTL_ELEM_ACCESS_TLV_READ,
++		.tlv.p = spk_vol_tlv,
++		.info = msm8998_spk_vol_info,
++		.get = msm8998_spk_vol_get,
++		.put = msm8998_spk_vol_put,
++	},
++};
++
++static int msm8998_spk_init(struct snd_soc_card *card,
++			    struct msm8998_snd_data *pdata)
++{
++	int max_db = clamp(speaker_max_db, SPK_GAIN_MIN_DB, SPK_GAIN_CEIL_DB);
++	int ret;
++
++	pdata->spk_vol_max = max_db - SPK_GAIN_MIN_DB;
++	pdata->spk_vol = min(SPK_VOL_DEFAULT, pdata->spk_vol_max);
++
++	ret = q6routing_limit_port_gain(QUATERNARY_MI2S_RX,
++					spk_gain_q13[pdata->spk_vol_max]);
++	if (ret)
++		return ret;
++
++	ret = q6routing_set_port_gain(QUATERNARY_MI2S_RX,
++				      msm8998_spk_vol_to_q13(pdata->spk_vol));
++	if (ret)
++		return ret;
++
++	dev_info(card->dev, "speaker gain limited to %d dB\n", max_db);
++
++	return snd_soc_add_card_controls(card, msm8998_spk_controls,
++					 ARRAY_SIZE(msm8998_spk_controls));
++}
++
+ static int msm8998_dai_init(struct snd_soc_pcm_runtime *rtd)
+ {
+ 	struct snd_soc_card *card = rtd->card;
+@@ -258,6 +386,8 @@ static int msm8998_dai_init(struct snd_soc_pcm_runtime *rtd)
+ 			}
+ 		}
+ 		break;
++	case QUATERNARY_MI2S_RX:
++		return msm8998_spk_init(card, pdata);
+ 	default:
+ 		break;
+ 	}
+@@ -314,6 +444,24 @@ static int msm8998_snd_startup(struct snd_pcm_substream *substream)
+ 		break;
+ 	case SLIMBUS_0_RX...SLIMBUS_6_TX:
+ 		break;
++	case QUATERNARY_MI2S_RX:
++		/*
++		 * The SoC drives bit clock and word select (stock Android:
++		 * qcom,msm-mi2s-master, no MCLK to the amplifier). I2S,
++		 * 48 kHz, 16 bit, 2 slots: 1.536 MHz.
++		 */
++		if (++(data->quat_mi2s_clk_count) == 1) {
++			ret = snd_soc_dai_set_sysclk(cpu_dai,
++				Q6AFE_LPASS_CLK_ID_QUAD_MI2S_IBIT,
++				MI2S_BCLK_RATE, SNDRV_PCM_STREAM_PLAYBACK);
++			if (ret) {
++				data->quat_mi2s_clk_count--;
++				dev_err(rtd->dev, "QUAT MI2S clock err:%d\n", ret);
++				return ret;
++			}
++		}
++		snd_soc_dai_set_fmt(cpu_dai, SND_SOC_DAIFMT_BP_FP);
++		break;
+ 
+ 	default:
+ 		pr_err("%s: invalid dai id 0x%x\n", __func__, cpu_dai->id);
+@@ -338,8 +486,14 @@ static void  msm8998_snd_shutdown(struct snd_pcm_substream *substream)
+ 				0, SNDRV_PCM_STREAM_PLAYBACK);
+ 		}
+ 		break;
+-	case SLIMBUS_0_RX...SLIMBUS_6_TX:
+ 	case QUATERNARY_MI2S_RX:
++		if (--(data->quat_mi2s_clk_count) == 0) {
++			snd_soc_dai_set_sysclk(cpu_dai,
++				Q6AFE_LPASS_CLK_ID_QUAD_MI2S_IBIT,
++				0, SNDRV_PCM_STREAM_PLAYBACK);
++		}
++		break;
++	case SLIMBUS_0_RX...SLIMBUS_6_TX:
+ 		break;
+ 
+ 	default:

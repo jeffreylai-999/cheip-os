@@ -1,0 +1,163 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jeffreylai-999 <jeffreylai-999@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 14:30:00 +0800
+Subject: [PATCH 1/4] ASoC: qcom: q6adm: add q6adm_set_master_gain()
+
+Add a way to set the master gain of the volume module in a copp
+(ADM_CMD_SET_PP_PARAMS_V5 with AUDPROC_MODULE_ID_VOL_CTRL /
+AUDPROC_PARAM_ID_VOL_CTRL_MASTER_GAIN, in-band payload), and wait for
+the DSP's answer. The gain is linear Q13, 0x2000 = 0 dB.
+
+The IDs and the payload layout are the ones the downstream Qualcomm
+driver uses in adm_set_volume() (include/sound/apr_audio-v2.h,
+sound/soc/msm/qdsp6v2/q6adm.c). A copp opened with NULL_COPP_TOPOLOGY
+has no volume module and the DSP rejects the command; the function
+returns an error then, so a caller can refuse to go on.
+
+Also add DEFAULT_COPP_TOPOLOGY (0x00010314, speaker stereo audio copp),
+the topology downstream falls back to for playback.
+
+UNTESTED on a phone.
+---
+ sound/soc/qcom/qdsp6/q6adm.c | 84 ++++++++++++++++++++++++++++++++++++
+ sound/soc/qcom/qdsp6/q6adm.h |  4 ++
+ 2 files changed, 88 insertions(+)
+
+diff --git a/sound/soc/qcom/qdsp6/q6adm.c b/sound/soc/qcom/qdsp6/q6adm.c
+index 1530e98df..c6f3ea927 100644
+--- a/sound/soc/qcom/qdsp6/q6adm.c
++++ b/sound/soc/qcom/qdsp6/q6adm.c
+@@ -25,6 +25,9 @@
+ #define ADM_CMDRSP_DEVICE_OPEN_V5	0x00010329
+ #define ADM_CMD_DEVICE_CLOSE_V5		0x00010327
+ #define ADM_CMD_MATRIX_MAP_ROUTINGS_V5	0x00010325
++#define ADM_CMD_SET_PP_PARAMS_V5	0x00010328
++#define AUDPROC_MODULE_ID_VOL_CTRL	0x00010BFE
++#define AUDPROC_PARAM_ID_VOL_CTRL_MASTER_GAIN	0x00010BFF
+ 
+ #define TIMEOUT_MS 1000
+ #define RESET_COPP_ID 99
+@@ -87,6 +90,26 @@ struct q6adm_session_map_node_v5 {
+ 	u16 num_copps;
+ } __packed;
+ 
++/* In-band parameters: no shared memory, the data follows the command. */
++struct q6adm_cmd_set_pp_params_v5 {
++	u32 payload_addr_lsw;
++	u32 payload_addr_msw;
++	u32 mem_map_handle;
++	u32 payload_size;
++} __packed;
++
++struct q6adm_param_data_v5 {
++	u32 module_id;
++	u32 param_id;
++	u16 param_size;
++	u16 reserved;
++} __packed;
++
++struct q6adm_vol_ctrl_master_gain {
++	u16 master_gain;	/* linear, Q13: 0x2000 = 0 dB */
++	u16 reserved;
++} __packed;
++
+ static struct q6copp *q6adm_find_copp(struct q6adm *adm, int port_idx,
+ 				  int copp_idx)
+ {
+@@ -155,6 +178,7 @@ static int q6adm_callback(struct apr_device *adev, struct apr_resp_pkt *data)
+ 		switch (result->opcode) {
+ 		case ADM_CMD_DEVICE_OPEN_V5:
+ 		case ADM_CMD_DEVICE_CLOSE_V5:
++		case ADM_CMD_SET_PP_PARAMS_V5:
+ 			copp = q6adm_find_copp(adm, port_idx, copp_idx);
+ 			if (!copp)
+ 				return 0;
+@@ -557,6 +581,66 @@ int q6adm_matrix_map(struct device *dev, int path,
+ }
+ EXPORT_SYMBOL_GPL(q6adm_matrix_map);
+ 
++/**
++ * q6adm_set_master_gain() - set the master gain of a copp's volume module
++ *
++ * @dev: Pointer to adm child device.
++ * @copp: pointer to a copp opened with a topology that has the
++ *	  AUDPROC_MODULE_ID_VOL_CTRL module (not NULL_COPP_TOPOLOGY).
++ * @gain_q13: linear gain in Q13 format, 0x2000 = 0 dB, 0 = mute.
++ *
++ * The gain applies after the ADM matrix, so to everything mixed into the
++ * copp. The call waits for the DSP to accept it.
++ *
++ * Return: zero on success; negative if the DSP did not apply the gain,
++ * for example because the copp's topology has no volume module.
++ */
++int q6adm_set_master_gain(struct device *dev, struct q6copp *copp,
++			  u16 gain_q13)
++{
++	struct q6adm *adm = dev_get_drvdata(dev->parent);
++	struct q6adm_cmd_set_pp_params_v5 *cmd;
++	struct q6adm_param_data_v5 *param;
++	struct q6adm_vol_ctrl_master_gain *gain;
++	struct apr_pkt *pkt;
++	void *p;
++	int ret, pkt_size;
++
++	if (!copp)
++		return -EINVAL;
++
++	pkt_size = APR_HDR_SIZE + sizeof(*cmd) + sizeof(*param) + sizeof(*gain);
++	p = kzalloc(pkt_size, GFP_KERNEL);
++	if (!p)
++		return -ENOMEM;
++
++	pkt = p;
++	cmd = p + APR_HDR_SIZE;
++	param = p + APR_HDR_SIZE + sizeof(*cmd);
++	gain = p + APR_HDR_SIZE + sizeof(*cmd) + sizeof(*param);
++
++	pkt->hdr.hdr_field = APR_HDR_FIELD(APR_MSG_TYPE_SEQ_CMD,
++					   APR_HDR_LEN(APR_HDR_SIZE),
++					   APR_PKT_VER);
++	pkt->hdr.pkt_size = pkt_size;
++	pkt->hdr.src_port = copp->afe_port;
++	pkt->hdr.dest_port = copp->id;
++	pkt->hdr.token = copp->afe_port << 16 | copp->copp_idx;
++	pkt->hdr.opcode = ADM_CMD_SET_PP_PARAMS_V5;
++
++	cmd->payload_size = sizeof(*param) + sizeof(*gain);
++	param->module_id = AUDPROC_MODULE_ID_VOL_CTRL;
++	param->param_id = AUDPROC_PARAM_ID_VOL_CTRL_MASTER_GAIN;
++	param->param_size = sizeof(*gain);
++	gain->master_gain = gain_q13;
++
++	ret = q6adm_apr_send_copp_pkt(adm, copp, pkt, 0);
++	kfree(pkt);
++
++	return ret < 0 ? ret : 0;
++}
++EXPORT_SYMBOL_GPL(q6adm_set_master_gain);
++
+ /**
+  * q6adm_close() - Close adm copp
+  *
+diff --git a/sound/soc/qcom/qdsp6/q6adm.h b/sound/soc/qcom/qdsp6/q6adm.h
+index 4f56999b7..d478a3157 100644
+--- a/sound/soc/qcom/qdsp6/q6adm.h
++++ b/sound/soc/qcom/qdsp6/q6adm.h
+@@ -6,6 +6,8 @@
+ #define ADM_PATH_LIVE_REC	0x2
+ #define MAX_COPPS_PER_PORT	8
+ #define NULL_COPP_TOPOLOGY	0x00010312
++/* Speaker stereo audio COPP; expected to include AUDPROC_MODULE_ID_VOL_CTRL */
++#define DEFAULT_COPP_TOPOLOGY	0x00010314
+ 
+ /* multiple copp per stream. */
+ struct route_payload {
+@@ -21,6 +23,8 @@ struct q6copp *q6adm_open(struct device *dev, int port_id, int path, int rate,
+ 			   uint16_t bit_width, int app_type, int acdb_id);
+ int q6adm_close(struct device *dev, struct q6copp *copp);
+ int q6adm_get_copp_id(struct q6copp *copp);
++int q6adm_set_master_gain(struct device *dev, struct q6copp *copp,
++			  u16 gain_q13);
+ int q6adm_matrix_map(struct device *dev, int path,
+ 		     struct route_payload payload_map, int perf_mode);
+ 

@@ -1,0 +1,269 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jeffreylai-999 <jeffreylai-999@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 14:30:00 +0800
+Subject: [PATCH 2/4] ASoC: qcom: q6routing: add a gain limit for RX ports
+
+Some boards have a speaker amplifier that is run without any speaker
+protection, for example an NXP TFA989x with its CoolFlux DSP bypassed.
+Such a speaker should never get a full-scale signal, whatever user space
+does.
+
+Let the machine driver put a gain limit on an RX port with
+q6routing_limit_port_gain() and set the gain under that limit with
+q6routing_set_port_gain(). A stream opened on a limited port gets a
+copp with DEFAULT_COPP_TOPOLOGY instead of NULL_COPP_TOPOLOGY and its
+master gain is set before the stream is mapped into the matrix. The gain
+is applied in the copp, after the ADM matrix, so it limits the sum of
+all streams on the port.
+
+It fails closed: if the DSP does not take the gain, the copp is closed
+and the stream is refused. All streams on a limited port must share one
+copp; a second copp is refused, so two copps cannot add up to more than
+the limit. A limit stays until the module is unloaded and can only be
+lowered. A limited port starts muted.
+
+q6routing_stream_close() now takes the routing lock, so a gain change
+cannot walk the copps while one is being closed.
+
+UNTESTED on a phone.
+---
+ sound/soc/qcom/qdsp6/q6routing.c | 161 ++++++++++++++++++++++++++++++-
+ sound/soc/qcom/qdsp6/q6routing.h |   4 +
+ 2 files changed, 162 insertions(+), 3 deletions(-)
+
+diff --git a/sound/soc/qcom/qdsp6/q6routing.c b/sound/soc/qcom/qdsp6/q6routing.c
+index 928fd23e2..e7e2245ef 100644
+--- a/sound/soc/qcom/qdsp6/q6routing.c
++++ b/sound/soc/qcom/qdsp6/q6routing.c
+@@ -338,15 +338,128 @@ struct session_data {
+ 	struct q6copp *copps[MAX_COPPS_PER_PORT];
+ };
+ 
++/*
++ * A gain limit on an RX port, set by the machine driver for a speaker that
++ * has no protection of its own. Once a port is limited it stays limited and
++ * the limit can only go down. Streams to it get a copp with a volume module
++ * and its gain is never above the limit. If the DSP does not take the gain,
++ * the stream is refused: no sound rather than sound at full scale.
++ */
++struct port_gain {
++	bool limited;
++	u16 limit_q13;		/* highest gain, linear Q13, 0x2000 = 0 dB */
++	u16 gain_q13;		/* requested gain, linear Q13 */
++};
++
+ struct msm_routing_data {
+ 	struct session_data sessions[MAX_SESSIONS];
+ 	struct session_data port_data[AFE_MAX_PORTS];
++	struct port_gain port_gain[AFE_MAX_PORTS];
+ 	struct device *dev;
+ 	struct mutex lock;
+ };
+ 
+ static struct msm_routing_data *routing_data;
+ 
++static u16 q6routing_port_gain(struct port_gain *pg)
++{
++	return min(pg->gain_q13, pg->limit_q13);
++}
++
++/* Called with routing_data->lock held. */
++static int q6routing_apply_port_gain(int port_id)
++{
++	struct port_gain *pg = &routing_data->port_gain[port_id];
++	struct session_data *session;
++	int i, idx, ret, err = 0;
++
++	for (i = 0; i < MAX_SESSIONS; i++) {
++		session = &routing_data->sessions[i];
++		if (session->port_id != port_id || session->fedai_id < 0)
++			continue;
++
++		for_each_set_bit(idx, &session->copp_map, MAX_COPPS_PER_PORT) {
++			if (!session->copps[idx])
++				continue;
++			ret = q6adm_set_master_gain(routing_data->dev,
++						    session->copps[idx],
++						    q6routing_port_gain(pg));
++			if (ret)
++				err = ret;
++		}
++	}
++
++	return err;
++}
++
++/**
++ * q6routing_limit_port_gain() - put a gain limit on an RX port
++ *
++ * @port_id: AFE port id, e.g. QUATERNARY_MI2S_RX.
++ * @limit_q13: highest gain allowed, linear Q13 (0x2000 = 0 dB).
++ *
++ * The limit stays until the module is unloaded and can only be lowered.
++ * Streams opened on the port afterwards are refused if the limit cannot
++ * be applied.
++ *
++ * Return: zero on success or a negative error.
++ */
++int q6routing_limit_port_gain(int port_id, u16 limit_q13)
++{
++	struct port_gain *pg;
++	int ret;
++
++	if (!routing_data)
++		return -EPROBE_DEFER;
++	if (port_id < 0 || port_id >= AFE_MAX_PORTS)
++		return -EINVAL;
++
++	mutex_lock(&routing_data->lock);
++	pg = &routing_data->port_gain[port_id];
++	if (!pg->limited || limit_q13 < pg->limit_q13)
++		pg->limit_q13 = limit_q13;
++	if (!pg->limited)
++		pg->gain_q13 = 0;	/* muted until someone sets a gain */
++	pg->limited = true;
++	ret = q6routing_apply_port_gain(port_id);
++	mutex_unlock(&routing_data->lock);
++
++	return ret;
++}
++EXPORT_SYMBOL_GPL(q6routing_limit_port_gain);
++
++/**
++ * q6routing_set_port_gain() - set the gain of a limited RX port
++ *
++ * @port_id: AFE port id that has a limit from q6routing_limit_port_gain().
++ * @gain_q13: wanted gain, linear Q13. Values above the limit are clamped.
++ *
++ * Return: zero on success or a negative error.
++ */
++int q6routing_set_port_gain(int port_id, u16 gain_q13)
++{
++	struct port_gain *pg;
++	int ret;
++
++	if (!routing_data)
++		return -EPROBE_DEFER;
++	if (port_id < 0 || port_id >= AFE_MAX_PORTS)
++		return -EINVAL;
++
++	mutex_lock(&routing_data->lock);
++	pg = &routing_data->port_gain[port_id];
++	if (!pg->limited) {
++		mutex_unlock(&routing_data->lock);
++		return -EINVAL;
++	}
++	pg->gain_q13 = gain_q13;
++	ret = q6routing_apply_port_gain(port_id);
++	mutex_unlock(&routing_data->lock);
++
++	return ret;
++}
++EXPORT_SYMBOL_GPL(q6routing_set_port_gain);
++
+ /**
+  * q6routing_stream_open() - Register a new stream for route setup
+  *
+@@ -363,8 +476,10 @@ int q6routing_stream_open(int fedai_id, int perf_mode,
+ 	int j, topology, num_copps = 0;
+ 	struct route_payload payload;
+ 	struct q6copp *copp;
+-	int copp_idx;
++	int copp_idx, ret;
+ 	struct session_data *session, *pdata;
++	struct port_gain *pg;
++	bool limited;
+ 
+ 	if (!routing_data) {
+ 		pr_err("Routing driver not yet ready\n");
+@@ -389,7 +504,9 @@ int q6routing_stream_open(int fedai_id, int perf_mode,
+ 	session->bits_per_sample = pdata->bits_per_sample;
+ 
+ 	payload.num_copps = 0; /* only RX needs to use payload */
+-	topology = NULL_COPP_TOPOLOGY;
++	pg = &routing_data->port_gain[session->port_id];
++	limited = pg->limited && session->path_type == ADM_PATH_PLAYBACK;
++	topology = limited ? DEFAULT_COPP_TOPOLOGY : NULL_COPP_TOPOLOGY;
+ 	copp = q6adm_open(routing_data->dev, session->port_id,
+ 			      session->path_type, session->sample_rate,
+ 			      session->channels, topology, perf_mode,
+@@ -401,6 +518,40 @@ int q6routing_stream_open(int fedai_id, int perf_mode,
+ 	}
+ 
+ 	copp_idx = q6adm_get_copp_id(copp);
++
++	if (limited) {
++		/*
++		 * All streams on a limited port must share one copp, so that
++		 * the limit applies to their sum and not to each of them.
++		 */
++		for (j = 0; j < MAX_SESSIONS; j++) {
++			struct session_data *other = &routing_data->sessions[j];
++
++			if (other == session ||
++			    other->port_id != session->port_id ||
++			    other->fedai_id < 0 || !other->copp_map)
++				continue;
++			if (other->copp_map != BIT(copp_idx)) {
++				dev_err(routing_data->dev,
++					"port %d: gain limited, refusing a second copp\n",
++					session->port_id);
++				q6adm_close(routing_data->dev, copp);
++				mutex_unlock(&routing_data->lock);
++				return -EBUSY;
++			}
++		}
++
++		ret = q6adm_set_master_gain(routing_data->dev, copp,
++					    q6routing_port_gain(pg));
++		if (ret) {
++			dev_err(routing_data->dev,
++				"port %d: gain limit not applied (%d), refusing to play\n",
++				session->port_id, ret);
++			q6adm_close(routing_data->dev, copp);
++			mutex_unlock(&routing_data->lock);
++			return -EIO;
++		}
++	}
+ 	set_bit(copp_idx, &session->copp_map);
+ 	session->copps[copp_idx] = copp;
+ 
+@@ -447,9 +598,12 @@ void q6routing_stream_close(int fedai_id, int stream_type)
+ 	struct session_data *session;
+ 	int idx;
+ 
++	mutex_lock(&routing_data->lock);
+ 	session = get_session_from_id(routing_data, fedai_id);
+-	if (!session)
++	if (!session) {
++		mutex_unlock(&routing_data->lock);
+ 		return;
++	}
+ 
+ 	for_each_set_bit(idx, &session->copp_map, MAX_COPPS_PER_PORT) {
+ 		if (session->copps[idx]) {
+@@ -460,6 +614,7 @@ void q6routing_stream_close(int fedai_id, int stream_type)
+ 
+ 	session->fedai_id = -1;
+ 	session->copp_map = 0;
++	mutex_unlock(&routing_data->lock);
+ }
+ EXPORT_SYMBOL_GPL(q6routing_stream_close);
+ 
+diff --git a/sound/soc/qcom/qdsp6/q6routing.h b/sound/soc/qcom/qdsp6/q6routing.h
+index 35514e651..28d44db97 100644
+--- a/sound/soc/qcom/qdsp6/q6routing.h
++++ b/sound/soc/qcom/qdsp6/q6routing.h
+@@ -2,8 +2,12 @@
+ #ifndef _Q6_PCM_ROUTING_H
+ #define _Q6_PCM_ROUTING_H
+ 
++#include <linux/types.h>
++
+ int q6routing_stream_open(int fedai_id, int perf_mode,
+ 			   int stream_id, int stream_type);
+ void q6routing_stream_close(int fedai_id, int stream_type);
++int q6routing_limit_port_gain(int port_id, u16 limit_q13);
++int q6routing_set_port_gain(int port_id, u16 gain_q13);
+ 
+ #endif /*_Q6_PCM_ROUTING_H */

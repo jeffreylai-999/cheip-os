@@ -3,7 +3,7 @@
 _flavor="postmarketos-qcom-msm8998"
 pkgname=linux-$_flavor
 pkgver=6.1.0
-pkgrel=103
+pkgrel=104
 _commit="b9550ca03daff5fd7664d10a045bd4ab073f81d4"
 pkgdesc="Mainline 6.1 kernel fork for MSM8998 devices"
 arch="aarch64"
@@ -58,6 +58,11 @@ source="
 	0028-soc-qcom-cpr3-do-not-oops-when-debug_info-is-read-on.patch
 	0029-TEST-ONLY-arm64-dts-msm8998-oneplus-let-the-GPU-scal.patch
 	0030-drm-msm-dpu-cmd-mode-send-the-page-flip-event-at-the.patch
+	0031-TEST-ONLY-arm64-dts-msm8998-oneplus-enable-amp-i2c-bus-only.patch
+	0032-ASoC-qcom-q6adm-add-q6adm_set_master_gain.patch
+	0033-ASoC-qcom-q6routing-add-a-gain-limit-for-RX-ports.patch
+	0034-ASoC-qcom-msm8998-speaker-on-QUAT-MI2S-with-a-gain-l.patch
+	0035-arm64-dts-qcom-msm8998-oneplus-enable-the-TFA9890-lo.patch
 "
 builddir="$srcdir/linux-$_commit"
 
@@ -85,6 +90,7 @@ prepare() {
 		--enable CONFIG_IIO_BUFFER \
 		--enable CONFIG_IIO_KFIFO_BUF \
 		--module CONFIG_IIO_QCOM_SMGR \
+		--module CONFIG_SND_SOC_TFA989X \
 		--enable CONFIG_SUSPEND
 	make ARCH="$_carch" olddefconfig
 }
