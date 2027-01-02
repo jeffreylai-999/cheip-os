@@ -1,0 +1,99 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jeffreylai-999 <jeffreylai-999@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 10:29:17 +0800
+Subject: [PATCH 3/4] soc: qcom: cpr3: interpolate from the unclamped fuse
+ voltages on MSM8998
+
+cpr_populate_fuse_common() clamps each fused voltage to its fuse corner
+ceiling before the corners in between are interpolated. On MSM8998 Gold
+the top fuse corner is often fused above its 1136 mV ceiling, so every
+corner that interpolates towards it gets less voltage than the Qualcomm
+kernel gives it: the LG V30 mainline port measured 28-52 mV less on the
+Gold corners from 2208 to 2361.6 MHz.
+
+The Qualcomm msm-4.4 kernel interpolates from the raw fused voltages
+(cprh_kbss_calculate_open_loop_voltages()) and clamps each corner after
+(cpr3_adjust_open_loop_voltages()). Do the same on MSM8998: keep the raw
+fused voltage in the fuse corner, and let the existing per-corner clamp in
+cpr3_corner_init() limit it. No corner can go above its ceiling; corners
+can only get more voltage than before, never less.
+
+The same fix in the LG V30 port brought all ten measured Gold corners to
+within one 4 mV step of LineageOS. Other SoCs are not changed.
+
+Only built when CONFIG_QCOM_CPR3 is enabled.
+---
+ drivers/soc/qcom/cpr3.c | 29 ++++++++++++++++++++++++++++-
+ 1 file changed, 28 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/soc/qcom/cpr3.c b/drivers/soc/qcom/cpr3.c
+index 8b8b3a6df..4b6419a81 100644
+--- a/drivers/soc/qcom/cpr3.c
++++ b/drivers/soc/qcom/cpr3.c
+@@ -255,6 +255,9 @@ struct cpr_thread_desc {
+  * @reduce_to_fuse_uV:     Reduce corner max volts (if higher) to fuse ceiling
+  * @reduce_to_corner_uV:   Reduce corner max volts (if higher) to corner ceil.
+  * @hw_closed_loop_en:     Enable CPR HW Closed-Loop voltage auto-adjustment
++ * @unclamped_fuse_uV:     Interpolate corners from the fused voltages before
++ *                         they are clamped to the fuse corner ceiling; each
++ *                         corner is still clamped to its own ceiling
+  */
+ struct cpr_desc {
+ 	enum cpr_type		cpr_type;
+@@ -286,6 +289,7 @@ struct cpr_desc {
+ 	bool reduce_to_fuse_uV;
+ 	bool reduce_to_corner_uV;
+ 	bool hw_closed_loop_en;
++	bool unclamped_fuse_uV;
+ };
+ 
+ struct cpr_drv;
+@@ -1190,6 +1194,27 @@ static int cpr_fuse_corner_init(struct cpr_thread *thread)
+ 		if (ret)
+ 			return ret;
+ 
++		/*
++		 * cpr_populate_fuse_common() clamps the fused voltage to the
++		 * fuse corner ceiling. Interpolating between clamped values
++		 * gives the corners below the top one less voltage than the
++		 * fuses ask for. Keep the raw value here: every corner is
++		 * clamped to its own ceiling in cpr3_corner_init().
++		 */
++		if (drv->desc->unclamped_fuse_uV) {
++			int uV = cpr_read_fuse_uV(desc->init_voltage_width,
++						  desc->init_voltage_step,
++						  fdata->ref_uV,
++						  fdata->volt_oloop_adjust,
++						  drv->vreg_step,
++						  cpr_fuse->init_voltage,
++						  drv->dev);
++			if (uV < 0)
++				return uV;
++
++			fuse->uV = max(uV, fuse->min_uV);
++		}
++
+ 		/*
+ 		 * Adjust the fuse quot with per-fuse-corner closed-loop
+ 		 * voltage adjustment parameters.
+@@ -1214,7 +1239,8 @@ static int cpr_fuse_corner_init(struct cpr_thread *thread)
+ 			fuse->ring_osc_idx, fuse->quot);
+ 
+ 		/* Check if constraints are valid */
+-		if (fuse->uV < fuse->min_uV || fuse->uV > fuse->max_uV) {
++		if (fuse->uV < fuse->min_uV ||
++		    (fuse->uV > fuse->max_uV && !drv->desc->unclamped_fuse_uV)) {
+ 			dev_err(drv->dev, "fuse corner %d: Bad voltage range.\n", i);
+ 			return -EINVAL;
+ 		}
+@@ -2072,6 +2098,7 @@ static const struct cpr_desc msm8998_cpr_desc = {
+ 	.corner_settle_time_us = 6,
+ 	.reduce_to_corner_uV = true,
+ 	.hw_closed_loop_en = true,
++	.unclamped_fuse_uV = true,
+ 	.threads = (const struct cpr_thread_desc *[]) {
+ 		&msm8998_thread_silver,
+ 		&msm8998_thread_gold,
+-- 
+2.53.0
+

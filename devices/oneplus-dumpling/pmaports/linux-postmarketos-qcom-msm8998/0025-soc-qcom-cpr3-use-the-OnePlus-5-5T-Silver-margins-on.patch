@@ -1,0 +1,76 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jeffreylai-999 <jeffreylai-999@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 10:28:34 +0800
+Subject: [PATCH 2/4] soc: qcom: cpr3: use the OnePlus 5/5T Silver margins on
+ MSM8998
+
+The MSM8998 Silver table has smaller fuse corner adjustments than the
+OnePlus 5/5T kernel uses: 20 mV less on every corner, open and closed
+loop. Use the OnePlus values, so Silver gets at least the voltage it gets
+on the stock system. The ceilings (max_uV) are not changed, so no corner
+can go above its old limit.
+
+Source: OnePlusOSS android_kernel_oneplus_msm8998, branch
+oneplus/QC8998_Q_10.0, arch/arm/boot/dts/qcom/msm8998-v2.dtsi,
+&apc0_pwrcl_vreg: qcom,cpr-open-loop-voltage-fuse-adjustment
+<60000 44000 32000 50000> and
+qcom,cpr-closed-loop-voltage-fuse-adjustment <40000 46000 32000 50000>,
+the same for every speed bin and fuse revision.
+
+Gold is left alone: its values already match OnePlus.
+Only built when CONFIG_QCOM_CPR3 is enabled.
+---
+ drivers/soc/qcom/cpr3.c | 16 ++++++++--------
+ 1 file changed, 8 insertions(+), 8 deletions(-)
+
+diff --git a/drivers/soc/qcom/cpr3.c b/drivers/soc/qcom/cpr3.c
+index 7e368b39d..8b8b3a6df 100644
+--- a/drivers/soc/qcom/cpr3.c
++++ b/drivers/soc/qcom/cpr3.c
+@@ -1985,8 +1985,8 @@ static const struct cpr_thread_desc msm8998_thread_silver = {
+ 			.max_uV = 828000,
+ 			.min_uV = 568000,
+ 			.range_uV = 32000,
+-			.volt_cloop_adjust = 20000,
+-			.volt_oloop_adjust = 40000,
++			.volt_cloop_adjust = 40000,
++			.volt_oloop_adjust = 60000,
+ 			.max_volt_scale = 4,
+ 			.max_quot_scale = 10,
+ 			.quot_offset = 0,
+@@ -2001,8 +2001,8 @@ static const struct cpr_thread_desc msm8998_thread_silver = {
+ 			.max_uV = 900000,
+ 			.min_uV = 632000,
+ 			.range_uV = 32000,
+-			.volt_cloop_adjust = 26000,
+-			.volt_oloop_adjust = 24000,
++			.volt_cloop_adjust = 46000,
++			.volt_oloop_adjust = 44000,
+ 			.max_volt_scale = 500,
+ 			.max_quot_scale = 800,
+ 			.quot_offset = 0,
+@@ -2017,8 +2017,8 @@ static const struct cpr_thread_desc msm8998_thread_silver = {
+ 			.max_uV = 952000,
+ 			.min_uV = 664000,
+ 			.range_uV = 32000,
+-			.volt_cloop_adjust = 12000,
+-			.volt_oloop_adjust = 12000,
++			.volt_cloop_adjust = 32000,
++			.volt_oloop_adjust = 32000,
+ 			.max_volt_scale = 280,
+ 			.max_quot_scale = 650,
+ 			.quot_offset = 0,
+@@ -2034,8 +2034,8 @@ static const struct cpr_thread_desc msm8998_thread_silver = {
+ 			.max_uV = 1056000,
+ 			.min_uV = 772000,
+ 			.range_uV = 40000,
+-			.volt_cloop_adjust = 30000,
+-			.volt_oloop_adjust = 30000,
++			.volt_cloop_adjust = 50000,
++			.volt_oloop_adjust = 50000,
+ 			.max_volt_scale = 430,
+ 			.max_quot_scale = 800,
+ 			.quot_offset = 0,
+-- 
+2.53.0
+

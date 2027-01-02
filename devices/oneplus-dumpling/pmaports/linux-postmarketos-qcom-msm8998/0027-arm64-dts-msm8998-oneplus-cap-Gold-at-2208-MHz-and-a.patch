@@ -1,0 +1,163 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jeffreylai-999 <jeffreylai-999@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 10:30:13 +0800
+Subject: [PATCH 4/4] arm64: dts: msm8998-oneplus: cap Gold at 2208 MHz and add
+ CPU cooling
+
+For a kernel with CPR3 and qcom-cpufreq-hw enabled.
+
+Speed bin 1 Gold parts are rated for 2208 MHz only (OnePlusOSS
+android_kernel_oneplus_msm8998, oneplus/QC8998_Q_10.0, msm8998-v2.dtsi,
+apc1_perfcl_vreg: 26 corners for bin 1), and the OPP table does not check
+the bin. Drop the four rows above 2208 MHz so no bin runs above its rating.
+
+The CPU thermal zones have passive trips at 75 C but no cooling device,
+so nothing slows the CPUs down before the 110 C critical trip. Make the
+CPUs cooling devices and map each zone to its cluster.
+
+Has no effect on Silver. Without cpufreq the cooling maps bind to nothing.
+---
+ .../boot/dts/qcom/msm8998-oneplus-common.dtsi | 123 ++++++++++++++++++
+ 1 file changed, 123 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/msm8998-oneplus-common.dtsi b/arch/arm64/boot/dts/qcom/msm8998-oneplus-common.dtsi
+index 75feccd6c..7f9997d17 100644
+--- a/arch/arm64/boot/dts/qcom/msm8998-oneplus-common.dtsi
++++ b/arch/arm64/boot/dts/qcom/msm8998-oneplus-common.dtsi
+@@ -13,6 +13,7 @@
+ #include <dt-bindings/pinctrl/qcom,pmic-gpio.h>
+ #include <dt-bindings/sound/qcom,q6afe.h>
+ #include <dt-bindings/sound/qcom,q6asm.h>
++#include <dt-bindings/thermal/thermal.h>
+ #include "msm8998.dtsi"
+ #include "pm8005.dtsi"
+ #include "pm8998.dtsi"
+@@ -1029,3 +1030,125 @@ &wifi {
+ 	vdd-1.3-rfa-supply = <&vreg_l17a_1p3>;
+ 	vdd-3.3-ch0-supply = <&vreg_l25a_3p3>;
+ };
++
++/*
++ * CPU frequency scaling (CPR3 + qcom-cpufreq-hw).
++ *
++ * Gold: speed bin 1 parts are rated for 2208 MHz only (OnePlusOSS
++ * oneplus/QC8998_Q_10.0, msm8998-v2.dtsi, apc1_perfcl_vreg: 26 corners for
++ * bin 1) and the bin is not checked here, so no bin may go higher.
++ */
++&cpu_gold_opp_table {
++	/delete-node/ opp-2361600000;
++	/delete-node/ opp-2342400000;
++	/delete-node/ opp-2323200000;
++	/delete-node/ opp-2265600000;
++};
++
++/*
++ * Let the thermal zones slow the CPUs down: the passive trips in msm8998.dtsi
++ * (75 C) have no cooling device, so only the 110 C critical trip acts.
++ */
++&CPU0 {
++	#cooling-cells = <2>;
++};
++
++&CPU1 {
++	#cooling-cells = <2>;
++};
++
++&CPU2 {
++	#cooling-cells = <2>;
++};
++
++&CPU3 {
++	#cooling-cells = <2>;
++};
++
++&CPU4 {
++	#cooling-cells = <2>;
++};
++
++&CPU5 {
++	#cooling-cells = <2>;
++};
++
++&CPU6 {
++	#cooling-cells = <2>;
++};
++
++&CPU7 {
++	#cooling-cells = <2>;
++};
++
++&{/thermal-zones/cpu0-thermal} {
++	cooling-maps {
++		map0 {
++			trip = <&cpu0_alert0>;
++			cooling-device = <&CPU0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
++		};
++	};
++};
++
++&{/thermal-zones/cpu1-thermal} {
++	cooling-maps {
++		map0 {
++			trip = <&cpu1_alert0>;
++			cooling-device = <&CPU0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
++		};
++	};
++};
++
++&{/thermal-zones/cpu2-thermal} {
++	cooling-maps {
++		map0 {
++			trip = <&cpu2_alert0>;
++			cooling-device = <&CPU0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
++		};
++	};
++};
++
++&{/thermal-zones/cpu3-thermal} {
++	cooling-maps {
++		map0 {
++			trip = <&cpu3_alert0>;
++			cooling-device = <&CPU0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
++		};
++	};
++};
++
++&{/thermal-zones/cpu4-thermal} {
++	cooling-maps {
++		map0 {
++			trip = <&cpu4_alert0>;
++			cooling-device = <&CPU4 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
++		};
++	};
++};
++
++&{/thermal-zones/cpu5-thermal} {
++	cooling-maps {
++		map0 {
++			trip = <&cpu5_alert0>;
++			cooling-device = <&CPU4 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
++		};
++	};
++};
++
++&{/thermal-zones/cpu6-thermal} {
++	cooling-maps {
++		map0 {
++			trip = <&cpu6_alert0>;
++			cooling-device = <&CPU4 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
++		};
++	};
++};
++
++&{/thermal-zones/cpu7-thermal} {
++	cooling-maps {
++		map0 {
++			trip = <&cpu7_alert0>;
++			cooling-device = <&CPU4 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
++		};
++	};
++};
+-- 
+2.53.0
+

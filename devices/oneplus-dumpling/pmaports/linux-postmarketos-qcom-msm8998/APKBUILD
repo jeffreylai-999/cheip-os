@@ -3,7 +3,7 @@
 _flavor="postmarketos-qcom-msm8998"
 pkgname=linux-$_flavor
 pkgver=6.1.0
-pkgrel=14
+pkgrel=101
 _commit="b9550ca03daff5fd7664d10a045bd4ab073f81d4"
 pkgdesc="Mainline 6.1 kernel fork for MSM8998 devices"
 arch="aarch64"
@@ -32,7 +32,6 @@ source="
 	0001-pinctrl-aw9523-fix-remove-signature.patch
 	0002-drm-msm-a5xx-use-single-ring.patch
 	0003-arm64-dts-msm8998-oneplus-dumpling-use-bq27541-gauge.patch
-	0004-arm64-dts-msm8998-oneplus-cpu-capacity-without-cpufreq.patch
 	0005-arm64-dts-msm8998-oneplus-gpu-fixed-342mhz.patch
 	0006-leds-flash-pmi8998-torch.patch
 	0007-wifi-ath10k-fix-skb-leak-on-incomplete-msdu.patch
@@ -52,6 +51,10 @@ source="
 	0021-ASoC-codecs-wcd9335-reject-too-many-slots-in-set_cha.patch
 	0022-ASoC-codecs-wcd9335-detect-a-headphone-plugged-in-at.patch
 	0023-drm-panel-s6e3fc1-switch-the-panel-off-while-the-DSI.patch
+	0024-cpufreq-qcom-cpufreq-hw-wait-long-enough-for-the-MSM.patch
+	0025-soc-qcom-cpr3-use-the-OnePlus-5-5T-Silver-margins-on.patch
+	0026-soc-qcom-cpr3-interpolate-from-the-unclamped-fuse-vo.patch
+	0027-arm64-dts-msm8998-oneplus-cap-Gold-at-2208-MHz-and-a.patch
 "
 builddir="$srcdir/linux-$_commit"
 
@@ -61,8 +64,12 @@ prepare() {
 	./scripts/config --file .config \
 		--disable CONFIG_WATCHDOG \
 		--disable CONFIG_QCOM_WDT \
-		--disable CONFIG_QCOM_CPR3 \
-		--disable CONFIG_ARM_QCOM_CPUFREQ_HW \
+		--enable CONFIG_QCOM_CPR3 \
+		--enable CONFIG_ARM_QCOM_CPUFREQ_HW \
+		--enable CONFIG_CPU_FREQ_STAT \
+		--enable CONFIG_CPU_FREQ_GOV_POWERSAVE \
+		--disable CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE \
+		--enable CONFIG_CPU_FREQ_DEFAULT_GOV_POWERSAVE \
 		--enable CONFIG_PSTORE \
 		--enable CONFIG_PSTORE_RAM \
 		--enable CONFIG_PSTORE_CONSOLE \
