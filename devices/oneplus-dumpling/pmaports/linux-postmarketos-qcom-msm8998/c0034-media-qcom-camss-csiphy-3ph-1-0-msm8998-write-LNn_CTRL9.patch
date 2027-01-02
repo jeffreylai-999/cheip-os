@@ -1,0 +1,70 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jeffreylai-999 <jeffreylai-999@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 10:02:10 +0800
+Subject: [PATCH 1/3] media: qcom: camss: csiphy-3ph-1-0: msm8998: write
+ LNn_CTRL9 as the vendor driver does
+
+The vendor msm-4.4 driver for the v5.0.1 PHY (msm_csiphy.c,
+msm_csiphy_2phase_lane_config_v50() with msm_csiphy_5_0_1_hwreg.h)
+writes 0x04 to mipi_csiphy_2ph_lnn_ctrl9 (lane offset 0x024) on every
+enabled data lane and to mipi_csiphy_2ph_lnck_ctrl9 (0x724) on the clock
+lane, right after LNn_CTRL0. The lane table here leaves both registers
+at their reset value. Every other write in the table already matches
+the vendor sequence.
+
+The OnePlus 5T 6.18 kernel that reports RAW10 frames from all three
+cameras programs the same two registers. The LG V30 port, which gets
+frames from CSIPHY0 but none from its CSIPHY2 front camera, does not.
+
+Write them in the vendor order.
+---
+ drivers/media/platform/qcom/camss/camss-csiphy-3ph-1-0.c | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/drivers/media/platform/qcom/camss/camss-csiphy-3ph-1-0.c b/drivers/media/platform/qcom/camss/camss-csiphy-3ph-1-0.c
+index 818fbe6c0..bee18c30d 100644
+--- a/drivers/media/platform/qcom/camss/camss-csiphy-3ph-1-0.c
++++ b/drivers/media/platform/qcom/camss/camss-csiphy-3ph-1-0.c
+@@ -81,6 +81,7 @@ csiphy_reg_t lane_regs_msm8998[] = {
+ 	{0x0014, 0x60, 0x00, CSIPHY_DEFAULT_PARAMS},
+ 	{0x003C, 0xB8, 0x00, CSIPHY_DEFAULT_PARAMS},
+ 	{0x0000, 0x91, 0x00, CSIPHY_DEFAULT_PARAMS},
++	{0x0024, 0x04, 0x00, CSIPHY_DEFAULT_PARAMS},
+ 	{0x0004, 0x0C, 0x00, CSIPHY_DEFAULT_PARAMS},
+ 	{0x0010, 0x52, 0x00, CSIPHY_DEFAULT_PARAMS},
+ 	{0x0038, 0xFE, 0x00, CSIPHY_DEFAULT_PARAMS},
+@@ -91,6 +92,7 @@ csiphy_reg_t lane_regs_msm8998[] = {
+ 	{0x0714, 0x60, 0x00, CSIPHY_DEFAULT_PARAMS},
+ 	{0x073C, 0xB8, 0x00, CSIPHY_DEFAULT_PARAMS},
+ 	{0x0700, 0x80, 0x00, CSIPHY_DEFAULT_PARAMS},
++	{0x0724, 0x04, 0x00, CSIPHY_DEFAULT_PARAMS},
+ 	{0x0704, 0x0C, 0x00, CSIPHY_DEFAULT_PARAMS},
+ 	{0x0710, 0x52, 0x00, CSIPHY_DEFAULT_PARAMS},
+ 	{0x0738, 0xFE, 0x00, CSIPHY_DEFAULT_PARAMS},
+@@ -101,6 +103,7 @@ csiphy_reg_t lane_regs_msm8998[] = {
+ 	{0x0214, 0x60, 0x00, CSIPHY_DEFAULT_PARAMS},
+ 	{0x023C, 0xB8, 0x00, CSIPHY_DEFAULT_PARAMS},
+ 	{0x0200, 0x91, 0x00, CSIPHY_DEFAULT_PARAMS},
++	{0x0224, 0x04, 0x00, CSIPHY_DEFAULT_PARAMS},
+ 	{0x0204, 0x0C, 0x00, CSIPHY_DEFAULT_PARAMS},
+ 	{0x0210, 0x52, 0x00, CSIPHY_DEFAULT_PARAMS},
+ 	{0x0238, 0xFE, 0x00, CSIPHY_DEFAULT_PARAMS},
+@@ -111,6 +114,7 @@ csiphy_reg_t lane_regs_msm8998[] = {
+ 	{0x0414, 0x60, 0x00, CSIPHY_DEFAULT_PARAMS},
+ 	{0x043C, 0xB8, 0x00, CSIPHY_DEFAULT_PARAMS},
+ 	{0x0400, 0x91, 0x00, CSIPHY_DEFAULT_PARAMS},
++	{0x0424, 0x04, 0x00, CSIPHY_DEFAULT_PARAMS},
+ 	{0x0404, 0x0C, 0x00, CSIPHY_DEFAULT_PARAMS},
+ 	{0x0410, 0x52, 0x00, CSIPHY_DEFAULT_PARAMS},
+ 	{0x0438, 0xFE, 0x00, CSIPHY_DEFAULT_PARAMS},
+@@ -121,6 +125,7 @@ csiphy_reg_t lane_regs_msm8998[] = {
+ 	{0x0614, 0x60, 0x00, CSIPHY_DEFAULT_PARAMS},
+ 	{0x063C, 0xB8, 0x00, CSIPHY_DEFAULT_PARAMS},
+ 	{0x0600, 0x91, 0x00, CSIPHY_DEFAULT_PARAMS},
++	{0x0624, 0x04, 0x00, CSIPHY_DEFAULT_PARAMS},
+ 	{0x0604, 0x0C, 0x00, CSIPHY_DEFAULT_PARAMS},
+ 	{0x0610, 0x52, 0x00, CSIPHY_DEFAULT_PARAMS},
+ 	{0x0638, 0xFE, 0x00, CSIPHY_DEFAULT_PARAMS},
+-- 
+2.53.0
+

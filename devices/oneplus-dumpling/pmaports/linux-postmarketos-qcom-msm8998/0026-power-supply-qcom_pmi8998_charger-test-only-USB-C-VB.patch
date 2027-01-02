@@ -1,0 +1,631 @@
+From f7986cefc92c07b1f69fe92427232029068557ed Mon Sep 17 00:00:00 2001
+From: jeffreylai-999 <jeffreylai-999@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 09:58:30 +0800
+Subject: [PATCH] power: supply: qcom_pmi8998_charger: test-only USB-C VBUS
+ output
+
+USB-C accessories without their own power, such as digital earphones,
+need the phone to supply 5 V on VBUS. Nothing in this kernel reports the
+Type-C role, so add a debugfs switch that turns the PMI8998 OTG boost on
+by hand, with the checks in the kernel:
+
+- only when no VBUS is present (USBIN plug-in and Type-C VBUS status)
+  and the far end is not a power source;
+- the port is forced to source (Rp only) and a sink (Rd) must be seen
+  within 1.5 s;
+- USB-IN is suspended while boosting, the OTG current limit is 500 mA,
+  and the boost must finish its soft start within 200 ms;
+- while on, the port is polled every 200 ms: unplugging, over-current,
+  a boost failure or a source showing up turn it off;
+- off on "off", system suspend, shutdown/reboot and driver removal,
+  restoring the power role, USB-IN and the current limit found at
+  probe. A boost or USB-IN suspend left over from an earlier kernel is
+  undone at probe.
+
+  echo on  > /sys/kernel/debug/pmi8998_charger/usb_vbus
+  echo off > /sys/kernel/debug/pmi8998_charger/usb_vbus
+  cat /sys/kernel/debug/pmi8998_charger/usb_vbus   (state, registers)
+
+Register use and order follow the downstream smb-lib
+(smblib_vbus_regulator_enable/disable): USB-IN suspend, halt 1-in-8
+mode, CMD_OTG; and the reverse to switch off. Mainline now has a plain
+regulator for this block (a56804a01dee "regulator: qcom_usb_vbus: Add
+support for pmi8998", v7.5); this patch is a stop-gap until a Type-C
+driver can drive that regulator. Not for merging as is.
+
+UNTESTED on a phone.
+---
+ drivers/power/supply/qcom_pmi8998_charger.c | 481 ++++++++++++++++++++
+ 1 file changed, 481 insertions(+)
+
+diff --git a/drivers/power/supply/qcom_pmi8998_charger.c b/drivers/power/supply/qcom_pmi8998_charger.c
+index 7e127198e..32490f1f0 100644
+--- a/drivers/power/supply/qcom_pmi8998_charger.c
++++ b/drivers/power/supply/qcom_pmi8998_charger.c
+@@ -17,11 +17,14 @@
+ #include <linux/of_irq.h>
+ #include <linux/module.h>
+ #include <linux/debugfs.h>
++#include <linux/mutex.h>
++#include <linux/seq_file.h>
+ 
+ #include <linux/platform_device.h>
+ #include <linux/power_supply.h>
+ #include <linux/regmap.h>
+ #include <linux/types.h>
++#include <linux/uaccess.h>
+ #include <linux/workqueue.h>
+ 
+ // clang-format off
+@@ -102,6 +105,24 @@
+ #define USBIN_LT_3P6V_RT_STS_BIT			BIT(1)
+ #define USBIN_COLLAPSE_RT_STS_BIT			BIT(0)
+ 
++/* OTG block, PMI8998 0x1100 (downstream smb-reg.h, OTG_BASE) */
++#define OTG_STATUS					0x109
++#define BOOST_SOFTSTART_DONE_BIT			BIT(3)
++#define OTG_STATE_MASK					GENMASK(2, 0)
++
++#define OTG_INT_RT_STS					0x110
++#define OTG_OC_DIS_SW_STS_RT_STS_BIT			BIT(2)
++#define OTG_OVERCURRENT_RT_STS_BIT			BIT(1)
++#define OTG_FAIL_RT_STS_BIT				BIT(0)
++
++#define CMD_OTG						0x140
++#define OTG_EN_BIT					BIT(0)
++
++/* 250 mA + 250 mA per step, 2 A at most */
++#define OTG_CURRENT_LIMIT_CFG				0x152
++#define OTG_CURRENT_LIMIT_MASK				GENMASK(2, 0)
++#define OTG_CURRENT_LIMIT_500MA				1
++
+ #define OTG_CFG						0x153
+ #define OTG_RESERVED_MASK				GENMASK(7, 6)
+ #define DIS_OTG_ON_TLIM_BIT				BIT(5)
+@@ -186,6 +207,9 @@
+ #define TYPEC_TRYSOURCE_DETECT_STATUS_BIT		BIT(1)
+ #define TYPEC_TRYSINK_DETECT_STATUS_BIT			BIT(0)
+ 
++#define USBIN_CMD_IL					0x340
++#define USBIN_SUSPEND_BIT				BIT(0)
++
+ #define CMD_APSD					0x341
+ #define ICL_OVERRIDE_BIT				BIT(1)
+ #define APSD_RERUN_BIT					BIT(0)
+@@ -352,6 +376,10 @@
+ #define CDP_CURRENT_UA					1500000
+ #define DCP_CURRENT_UA					1500000
+ #define CURRENT_MAX_UA DCP_CURRENT_UA
++
++/* Test-only USB-C VBUS output, see smb2_vbus_on() */
++#define SMB2_VBUS_POLL_MS				200
++#define SMB2_VBUS_ATTACH_MS				1500
+ // clang-format on
+ 
+ enum charger_status {
+@@ -386,6 +414,13 @@ struct smb2_register {
+  * @chg_psy:		Charger power supply instance
+  * @default_curr_limit:	The default current limit from the APSD, used
+  *			for CHARGE_CONTROL_LIMIT_MAX
++ * @vbus_lock:		Serialises the test-only VBUS output
++ * @vbus_work:		Polls the port while VBUS is on
++ * @debugfs:		debugfs directory with the usb_vbus file
++ * @vbus_on:		The OTG boost supplies VBUS
++ * @vbus_off_reason:	Why VBUS last went off
++ * @boot_role_cmd:	Type-C power role set at probe, restored at VBUS off
++ * @boot_otg_cl:	OTG current limit found at probe, restored at VBUS off
+  */
+ struct smb2_chip {
+ 	struct device *dev;
+@@ -403,6 +438,14 @@ struct smb2_chip {
+ 
+ 	struct power_supply *chg_psy;
+ 	long default_curr_limit;
++
++	struct mutex vbus_lock;
++	struct delayed_work vbus_work;
++	struct dentry *debugfs;
++	bool vbus_on;
++	const char *vbus_off_reason;
++	unsigned int boot_role_cmd;
++	unsigned int boot_otg_cl;
+ };
+ 
+ static enum power_supply_property smb2_properties[] = {
+@@ -431,6 +474,12 @@ static int smb2_get_prop_usb_online(struct smb2_chip *chip, int *val)
+ 	unsigned int stat;
+ 	int rc;
+ 
++	/* VBUS comes from our own boost, not from a charger */
++	if (READ_ONCE(chip->vbus_on)) {
++		*val = 0;
++		return 0;
++	}
++
+ 	rc = regmap_read(chip->regmap, chip->base + POWER_PATH_STATUS, &stat);
+ 	if (rc < 0) {
+ 		dev_err(chip->dev, "Couldn't read POWER_PATH_STATUS! ret=%d\n",
+@@ -573,6 +622,10 @@ static void smb2_status_change_work(struct work_struct *work)
+ 	unsigned int charger_type, current_ua;
+ 	int usb_online, count, rc;
+ 
++	/* No charger detection (APSD) on our own VBUS */
++	if (READ_ONCE(chip->vbus_on))
++		return;
++
+ 	smb2_get_prop_usb_online(chip, &usb_online);
+ 	if (usb_online == 0) {
+ 		chip->default_curr_limit = 0;
+@@ -791,6 +844,413 @@ static irqreturn_t smb2_handle_wdog_bark(int irq, void *data)
+ 	return IRQ_HANDLED;
+ }
+ 
++/*
++ * Test-only USB-C VBUS output for accessories such as digital earphones.
++ *
++ * Nothing in this kernel reports the Type-C role, so the boost is only
++ * switched on by hand, through debugfs, and only when the Type-C block
++ * sees a sink (Rd) at the far end and no VBUS is present. While it is
++ * on, the port is a forced source (Rp only), charging from USB-IN is
++ * suspended and the state is polled: unplugging, an over-current or a
++ * boost failure switch it off again. Register use and order follow the
++ * downstream smb-lib (smblib_vbus_regulator_enable/disable).
++ */
++static void smb2_vbus_hw_off(struct smb2_chip *chip)
++{
++	int rc;
++
++	rc = regmap_write(chip->regmap, chip->base + CMD_OTG, 0);
++	if (rc < 0)
++		dev_err(chip->dev, "Couldn't switch the OTG boost off: %d\n", rc);
++
++	regmap_update_bits(chip->regmap, chip->base + OTG_ENG_OTG_CFG,
++			   ENG_BUCKBOOST_HALT1_8_MODE_BIT, 0);
++	regmap_update_bits(chip->regmap, chip->base + OTG_CURRENT_LIMIT_CFG,
++			   OTG_CURRENT_LIMIT_MASK, chip->boot_otg_cl);
++	regmap_update_bits(chip->regmap, chip->base + USBIN_CMD_IL,
++			   USBIN_SUSPEND_BIT, 0);
++	regmap_update_bits(chip->regmap,
++			   chip->base + TYPE_C_INTRPT_ENB_SOFTWARE_CTRL,
++			   TYPEC_POWER_ROLE_CMD_MASK, chip->boot_role_cmd);
++}
++
++static void smb2_vbus_off_locked(struct smb2_chip *chip, const char *reason)
++{
++	lockdep_assert_held(&chip->vbus_lock);
++
++	if (!chip->vbus_on)
++		return;
++
++	smb2_vbus_hw_off(chip);
++	WRITE_ONCE(chip->vbus_on, false);
++	chip->vbus_off_reason = reason;
++	dev_warn(chip->dev, "USB-C VBUS off: %s\n", reason);
++	power_supply_changed(chip->chg_psy);
++}
++
++static void smb2_vbus_off(struct smb2_chip *chip, const char *reason)
++{
++	mutex_lock(&chip->vbus_lock);
++	smb2_vbus_off_locked(chip, reason);
++	mutex_unlock(&chip->vbus_lock);
++	cancel_delayed_work_sync(&chip->vbus_work);
++}
++
++/* 0 when nothing else supplies VBUS */
++static int smb2_vbus_check_no_input(struct smb2_chip *chip)
++{
++	unsigned int rt, st4;
++	int rc;
++
++	rc = regmap_read(chip->regmap, chip->base + INT_RT_STS, &rt);
++	if (rc < 0)
++		return rc;
++	rc = regmap_read(chip->regmap, chip->base + TYPE_C_STATUS_4, &st4);
++	if (rc < 0)
++		return rc;
++
++	if ((rt & USBIN_PLUGIN_RT_STS_BIT) || (st4 & TYPEC_VBUS_STATUS_BIT)) {
++		dev_warn(chip->dev,
++			 "VBUS is already present (charger or PC?), not switching VBUS on\n");
++		return -EBUSY;
++	}
++
++	return 0;
++}
++
++/* 0 when we are the source and a sink (Rd) is attached */
++static int smb2_vbus_check_sink(struct smb2_chip *chip)
++{
++	unsigned int st2, st4;
++	int rc;
++
++	rc = regmap_read(chip->regmap, chip->base + TYPE_C_STATUS_2, &st2);
++	if (rc < 0)
++		return rc;
++	rc = regmap_read(chip->regmap, chip->base + TYPE_C_STATUS_4, &st4);
++	if (rc < 0)
++		return rc;
++
++	if (!(st4 & CC_ATTACHED_BIT))
++		return -ENODEV;
++	/* Attached as a sink: the far end is a power source */
++	if (!(st4 & UFP_DFP_MODE_STATUS_BIT))
++		return -EBUSY;
++	/* Ra/Ra analog audio adapter or Rd/Rd debug accessory */
++	if ((st2 & (DFP_RA_RA_BIT | DFP_RD_RD_BIT)) ||
++	    (st4 & TYPEC_UFP_AUDIO_ADAPT_STATUS_BIT))
++		return -EOPNOTSUPP;
++	if (!(st2 & (DFP_RD_OPEN_BIT | DFP_RD_RA_VCONN_BIT)))
++		return -ENODEV;
++
++	return 0;
++}
++
++/* NULL while the boost may stay on, otherwise why it must go off */
++static const char *smb2_vbus_fault(struct smb2_chip *chip)
++{
++	unsigned int otg_rt, otg_stat;
++	int rc;
++
++	rc = regmap_read(chip->regmap, chip->base + OTG_INT_RT_STS, &otg_rt);
++	if (rc < 0)
++		return "cannot read the OTG status";
++	if (otg_rt & (OTG_OVERCURRENT_RT_STS_BIT | OTG_OC_DIS_SW_STS_RT_STS_BIT))
++		return "over-current";
++	if (otg_rt & OTG_FAIL_RT_STS_BIT)
++		return "boost failure";
++
++	rc = regmap_read(chip->regmap, chip->base + OTG_STATUS, &otg_stat);
++	if (rc < 0)
++		return "cannot read the OTG status";
++	if (!(otg_stat & BOOST_SOFTSTART_DONE_BIT))
++		return "boost stopped";
++
++	switch (smb2_vbus_check_sink(chip)) {
++	case 0:
++		return NULL;
++	case -ENODEV:
++		return "device unplugged";
++	case -EBUSY:
++		return "a power source is attached";
++	case -EOPNOTSUPP:
++		return "unsupported accessory";
++	default:
++		return "cannot read the Type-C status";
++	}
++}
++
++static void smb2_vbus_work(struct work_struct *work)
++{
++	struct smb2_chip *chip =
++		container_of(work, struct smb2_chip, vbus_work.work);
++	const char *reason;
++
++	mutex_lock(&chip->vbus_lock);
++	if (chip->vbus_on) {
++		reason = smb2_vbus_fault(chip);
++		if (reason)
++			smb2_vbus_off_locked(chip, reason);
++		else
++			schedule_delayed_work(&chip->vbus_work,
++					      msecs_to_jiffies(SMB2_VBUS_POLL_MS));
++	}
++	mutex_unlock(&chip->vbus_lock);
++}
++
++static int smb2_vbus_on(struct smb2_chip *chip)
++{
++	const char *reason;
++	unsigned int stat = 0;
++	int rc, i;
++
++	mutex_lock(&chip->vbus_lock);
++	if (chip->vbus_on) {
++		rc = 0;
++		goto out_unlock;
++	}
++
++	rc = smb2_vbus_check_no_input(chip);
++	if (rc)
++		goto out_unlock;
++
++	if (smb2_vbus_check_sink(chip) == -EBUSY) {
++		dev_warn(chip->dev,
++			 "the far end is a power source, not switching VBUS on\n");
++		rc = -EBUSY;
++		goto out_unlock;
++	}
++
++	/* Rp only from now on: a power source can no longer attach */
++	rc = regmap_update_bits(chip->regmap,
++				chip->base + TYPE_C_INTRPT_ENB_SOFTWARE_CTRL,
++				TYPEC_POWER_ROLE_CMD_MASK, DFP_EN_CMD_BIT);
++	if (rc < 0)
++		goto out_off;
++
++	for (i = 0; i < SMB2_VBUS_ATTACH_MS / 50; i++) {
++		msleep(50);
++		rc = smb2_vbus_check_sink(chip);
++		if (rc != -ENODEV)
++			break;
++	}
++	if (rc) {
++		dev_warn(chip->dev,
++			 "no USB-C device that takes power found (%d), not switching VBUS on\n",
++			 rc);
++		goto out_off;
++	}
++
++	/* Still nothing else on VBUS (vSafe0V) */
++	rc = smb2_vbus_check_no_input(chip);
++	if (rc)
++		goto out_off;
++
++	/* Do not charge the battery from our own boost */
++	rc = regmap_update_bits(chip->regmap, chip->base + USBIN_CMD_IL,
++				USBIN_SUSPEND_BIT, USBIN_SUSPEND_BIT);
++	if (rc < 0)
++		goto out_off;
++
++	rc = regmap_update_bits(chip->regmap,
++				chip->base + OTG_CURRENT_LIMIT_CFG,
++				OTG_CURRENT_LIMIT_MASK,
++				OTG_CURRENT_LIMIT_500MA);
++	if (rc < 0)
++		goto out_off;
++
++	rc = regmap_update_bits(chip->regmap, chip->base + OTG_ENG_OTG_CFG,
++				ENG_BUCKBOOST_HALT1_8_MODE_BIT,
++				ENG_BUCKBOOST_HALT1_8_MODE_BIT);
++	if (rc < 0)
++		goto out_off;
++
++	rc = regmap_write(chip->regmap, chip->base + CMD_OTG, OTG_EN_BIT);
++	if (rc < 0)
++		goto out_off;
++
++	rc = regmap_read_poll_timeout(chip->regmap, chip->base + OTG_STATUS,
++				      stat, stat & BOOST_SOFTSTART_DONE_BIT,
++				      5000, 200000);
++	if (rc < 0) {
++		dev_err(chip->dev, "OTG boost did not start (0x%02x)\n", stat);
++		goto out_off;
++	}
++
++	WRITE_ONCE(chip->vbus_on, true);
++	chip->vbus_off_reason = NULL;
++
++	reason = smb2_vbus_fault(chip);
++	if (reason) {
++		smb2_vbus_off_locked(chip, reason);
++		rc = -EIO;
++		goto out_unlock;
++	}
++
++	dev_info(chip->dev, "USB-C VBUS on, 500 mA limit\n");
++	power_supply_changed(chip->chg_psy);
++	schedule_delayed_work(&chip->vbus_work,
++			      msecs_to_jiffies(SMB2_VBUS_POLL_MS));
++	mutex_unlock(&chip->vbus_lock);
++	return 0;
++
++out_off:
++	smb2_vbus_hw_off(chip);
++out_unlock:
++	mutex_unlock(&chip->vbus_lock);
++	return rc;
++}
++
++static int smb2_vbus_show(struct seq_file *s, void *unused)
++{
++	static const struct {
++		const char *name;
++		u16 reg;
++	} regs[] = {
++		{ "cmd_otg", CMD_OTG },
++		{ "otg_status", OTG_STATUS },
++		{ "otg_int_rt_sts", OTG_INT_RT_STS },
++		{ "otg_current_limit_cfg", OTG_CURRENT_LIMIT_CFG },
++		{ "otg_cfg", OTG_CFG },
++		{ "otg_eng_otg_cfg", OTG_ENG_OTG_CFG },
++		{ "usbin_int_rt_sts", INT_RT_STS },
++		{ "usbin_cmd_il", USBIN_CMD_IL },
++		{ "power_path_status", POWER_PATH_STATUS },
++		{ "type_c_status_1", TYPE_C_STATUS_1 },
++		{ "type_c_status_2", TYPE_C_STATUS_2 },
++		{ "type_c_status_3", TYPE_C_STATUS_3 },
++		{ "type_c_status_4", TYPE_C_STATUS_4 },
++		{ "type_c_status_5", TYPE_C_STATUS_5 },
++		{ "type_c_sw_ctrl", TYPE_C_INTRPT_ENB_SOFTWARE_CTRL },
++	};
++	struct smb2_chip *chip = s->private;
++	unsigned int val;
++	int i;
++
++	mutex_lock(&chip->vbus_lock);
++	seq_printf(s, "vbus: %s\n", chip->vbus_on ? "on" : "off");
++	seq_printf(s, "last_off: %s\n",
++		   chip->vbus_off_reason ? chip->vbus_off_reason : "-");
++	for (i = 0; i < ARRAY_SIZE(regs); i++) {
++		if (regmap_read(chip->regmap, chip->base + regs[i].reg, &val))
++			seq_printf(s, "%s: error\n", regs[i].name);
++		else
++			seq_printf(s, "%s: 0x%02x\n", regs[i].name, val);
++	}
++	mutex_unlock(&chip->vbus_lock);
++
++	return 0;
++}
++
++static int smb2_vbus_open(struct inode *inode, struct file *file)
++{
++	return single_open(file, smb2_vbus_show, inode->i_private);
++}
++
++static ssize_t smb2_vbus_write(struct file *file, const char __user *buf,
++			       size_t count, loff_t *ppos)
++{
++	struct smb2_chip *chip = file_inode(file)->i_private;
++	char cmd[8] = {};
++	int rc;
++
++	if (count >= sizeof(cmd))
++		return -EINVAL;
++	if (copy_from_user(cmd, buf, count))
++		return -EFAULT;
++
++	if (sysfs_streq(cmd, "on")) {
++		rc = smb2_vbus_on(chip);
++	} else if (sysfs_streq(cmd, "off")) {
++		smb2_vbus_off(chip, "switched off by hand");
++		/* Whatever the driver thinks: boost off, USB-IN back on */
++		mutex_lock(&chip->vbus_lock);
++		smb2_vbus_hw_off(chip);
++		mutex_unlock(&chip->vbus_lock);
++		rc = 0;
++	} else {
++		rc = -EINVAL;
++	}
++
++	return rc < 0 ? rc : count;
++}
++
++static const struct file_operations smb2_vbus_fops = {
++	.owner = THIS_MODULE,
++	.open = smb2_vbus_open,
++	.read = seq_read,
++	.write = smb2_vbus_write,
++	.llseek = seq_lseek,
++	.release = single_release,
++};
++
++static void smb2_vbus_cleanup(void *data)
++{
++	struct smb2_chip *chip = data;
++
++	debugfs_remove_recursive(chip->debugfs);
++	smb2_vbus_off(chip, "driver removed");
++}
++
++/* Before anything else: a boost left on by an earlier kernel goes off */
++static int smb2_vbus_init(struct smb2_chip *chip)
++{
++	unsigned int val;
++	int rc;
++
++	mutex_init(&chip->vbus_lock);
++	INIT_DELAYED_WORK(&chip->vbus_work, smb2_vbus_work);
++
++	rc = regmap_read(chip->regmap, chip->base + CMD_OTG, &val);
++	if (rc < 0)
++		return rc;
++	if (val & OTG_EN_BIT) {
++		dev_warn(chip->dev, "OTG boost was left on, switching it off\n");
++		regmap_write(chip->regmap, chip->base + CMD_OTG, 0);
++		regmap_update_bits(chip->regmap, chip->base + OTG_ENG_OTG_CFG,
++				   ENG_BUCKBOOST_HALT1_8_MODE_BIT, 0);
++	}
++
++	rc = regmap_read(chip->regmap, chip->base + USBIN_CMD_IL, &val);
++	if (rc < 0)
++		return rc;
++	if (val & USBIN_SUSPEND_BIT) {
++		dev_warn(chip->dev, "USB input was left suspended, resuming it\n");
++		regmap_update_bits(chip->regmap, chip->base + USBIN_CMD_IL,
++				   USBIN_SUSPEND_BIT, 0);
++	}
++
++	rc = regmap_read(chip->regmap, chip->base + OTG_CURRENT_LIMIT_CFG, &val);
++	if (rc < 0)
++		return rc;
++	chip->boot_otg_cl = val & OTG_CURRENT_LIMIT_MASK;
++
++	return 0;
++}
++
++static int smb2_vbus_register(struct smb2_chip *chip)
++{
++	unsigned int val;
++	int rc;
++
++	/* The power role smb2_init_hw() chose, restored when VBUS goes off */
++	rc = regmap_read(chip->regmap,
++			 chip->base + TYPE_C_INTRPT_ENB_SOFTWARE_CTRL, &val);
++	if (rc < 0)
++		return rc;
++	chip->boot_role_cmd = val & TYPEC_POWER_ROLE_CMD_MASK;
++
++	rc = devm_add_action_or_reset(chip->dev, smb2_vbus_cleanup, chip);
++	if (rc)
++		return rc;
++
++	chip->debugfs = debugfs_create_dir("pmi8998_charger", NULL);
++	debugfs_create_file("usb_vbus", 0600, chip->debugfs, chip,
++			    &smb2_vbus_fops);
++
++	return 0;
++}
++
+ static const struct power_supply_desc smb2_psy_desc = {
+ 	.name = "pmi8998_charger",
+ 	.type = POWER_SUPPLY_TYPE_USB,
+@@ -975,6 +1435,10 @@ static int smb2_probe(struct platform_device *pdev)
+ 			"Couldn't get usbin_i IIO channel from RRADC\n");
+ 	}
+ 
++	rc = smb2_vbus_init(chip);
++	if (rc < 0)
++		return dev_err_probe(chip->dev, rc, "Couldn't read OTG state\n");
++
+ 	rc = smb2_init_hw(chip);
+ 	if (rc < 0)
+ 		return rc;
+@@ -1023,6 +1487,10 @@ static int smb2_probe(struct platform_device *pdev)
+ 	if (rc < 0)
+ 		return rc;
+ 
++	rc = smb2_vbus_register(chip);
++	if (rc < 0)
++		return dev_err_probe(chip->dev, rc, "Couldn't set up VBUS\n");
++
+ 	platform_set_drvdata(pdev, chip);
+ 
+ 	device_init_wakeup(chip->dev, 1);
+@@ -1038,6 +1506,9 @@ static int smb2_suspend(struct device *dev)
+ {
+ 	struct smb2_chip *chip = dev_get_drvdata(dev);
+ 
++	/* Host mode across suspend is untested: no VBUS while asleep */
++	smb2_vbus_off(chip, "system suspend");
++
+ 	if (device_may_wakeup(dev))
+ 		chip->wakeup_enabled = !enable_irq_wake(chip->cable_irq);
+ 
+@@ -1059,6 +1530,15 @@ static int smb2_resume(struct device *dev)
+ 
+ static SIMPLE_DEV_PM_OPS(smb2_pm_ops, smb2_suspend, smb2_resume);
+ 
++/* Reboot and power off: never leave the boost on or charging suspended */
++static void smb2_shutdown(struct platform_device *pdev)
++{
++	struct smb2_chip *chip = platform_get_drvdata(pdev);
++
++	if (chip)
++		smb2_vbus_off(chip, "shutdown");
++}
++
+ static const struct of_device_id smb2_match_id_table[] = {
+ 	{ .compatible = "qcom,pmi8998-charger" },
+ 	{ .compatible = "qcom,pm660-charger" },
+@@ -1068,6 +1548,7 @@ MODULE_DEVICE_TABLE(of, smb2_match_id_table);
+ 
+ static struct platform_driver qcom_spmi_smb2 = {
+ 	.probe = smb2_probe,
++	.shutdown = smb2_shutdown,
+ 	.driver = {
+ 		.name = "qcom-pmi8998-charger",
+ 		.pm = &smb2_pm_ops,
+-- 
+2.53.0
+

@@ -1,0 +1,42 @@
+From a52a275c32c2ae720ca8653fee1e5be51b2452ca Mon Sep 17 00:00:00 2001
+From: draft <draft@localhost>
+Date: Fri, 1 Jan 2027 19:44:24 +0800
+Subject: [PATCH 22/33] media: qcom: camss: vfe-4-8: override the write master
+ clock gating
+
+Clean apply of V30 cd99c1326c7a (porthole 0038, Giuseppe Maggio).
+---
+ drivers/media/platform/qcom/camss/camss-vfe-4-8.c | 13 ++++++++++++-
+ 1 file changed, 12 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/media/platform/qcom/camss/camss-vfe-4-8.c b/drivers/media/platform/qcom/camss/camss-vfe-4-8.c
+index 7e6b62c93..db847b480 100644
+--- a/drivers/media/platform/qcom/camss/camss-vfe-4-8.c
++++ b/drivers/media/platform/qcom/camss/camss-vfe-4-8.c
+@@ -31,6 +31,9 @@
+ #define VFE_0_GLOBAL_RESET_CMD_DSP	BIT(8)
+ #define VFE_0_GLOBAL_RESET_CMD_IDLE_CGC	BIT(9)
+ 
++#define VFE_0_CGC_OVERRIDE_1		0x03c
++#define VFE_0_CGC_OVERRIDE_1_IMAGE_Mx_CGC_OVERRIDE(x)	BIT(x)
++
+ #define VFE_0_MODULE_LENS_EN		0x040
+ #define VFE_0_MODULE_LENS_EN_DEMUX		BIT(2)
+ #define VFE_0_MODULE_LENS_EN_CHROMA_UPSAMPLE	BIT(3)
+@@ -865,7 +868,15 @@ static void vfe_set_clamp_cfg(struct vfe_device *vfe)
+ 
+ static void vfe_set_cgc_override(struct vfe_device *vfe, u8 wm, u8 enable)
+ {
+-	/* empty */
++	u32 val = VFE_0_CGC_OVERRIDE_1_IMAGE_Mx_CGC_OVERRIDE(wm);
++
++	if (enable)
++		vfe_reg_set(vfe, VFE_0_CGC_OVERRIDE_1, val);
++	else
++		vfe_reg_clr(vfe, VFE_0_CGC_OVERRIDE_1, val);
++
++	/* The clock has to be on before the master is handed any data */
++	wmb();
+ }
+ 
+ static void vfe_set_camif_cfg(struct vfe_device *vfe, struct vfe_line *line)

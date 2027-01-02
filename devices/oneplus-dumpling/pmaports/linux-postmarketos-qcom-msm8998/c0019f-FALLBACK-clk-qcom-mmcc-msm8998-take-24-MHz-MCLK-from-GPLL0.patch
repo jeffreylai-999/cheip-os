@@ -1,0 +1,17 @@
+Subject: [PATCH] FALLBACK: clk: qcom: mmcc-msm8998: take 24 MHz MCLK from GPLL0
+
+Apply on top of 0001, only if GCC 0x5200c bit 0 (MMSS GPLL0_DIV gate) reads 0.
+6.1 has no clock for that gate, but it does manage GCC_MMSS_GPLL0_CLK.
+600 MHz / 2 * 2 / 25 = 24 MHz. Idea from tangshui9527/sagit-mainline 84c2e4c.
+---
+--- a/drivers/clk/qcom/mmcc-msm8998.c
++++ b/drivers/clk/qcom/mmcc-msm8998.c
+@@ -919,7 +919,7 @@
+ 	F(9600000, P_XO, 2, 0, 0),
+ 	F(16666667, P_GPLL0_DIV, 2, 1, 9),
+ 	F(19200000, P_XO, 1, 0, 0),
+-	F(24000000, P_GPLL0_DIV, 1, 2, 25),
++	F(24000000, P_GPLL0, 2, 2, 25),
+ 	F(33333333, P_GPLL0_DIV, 1, 2, 9),
+ 	F(48000000, P_GPLL0, 1, 2, 25),
+ 	F(66666667, P_GPLL0, 1, 2, 9),

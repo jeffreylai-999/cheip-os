@@ -1,0 +1,152 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jeffreylai-999 <jeffreylai-999@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 10:03:00 +0800
+Subject: [PATCH 3/3] TEST ONLY: media: qcom: camss: msm8998 capture
+ diagnostics
+
+For the first frame tests on the OnePlus 5T only, never for the repo:
+
+- csiphy_settle_cnt module parameter (0644): 0 keeps the computed settle
+  count, 1..255 replaces it at the next stream on, so other values can
+  be tried without a new kernel.
+- At stream on, print the link frequency, timer rate, settle count and
+  lane enable value the CSIPHY is programmed with.
+- At stream off, print CSIPHY COMMON_STATUS0..10 and the CSID core
+  control, IRQ status, last short and long packet headers and the
+  packet, ECC and CRC counters (offsets from msm_csid_3_5_hwreg.h, which
+  the vendor driver uses for csid-v5.0).
+- When no sensor rate is known (CSID test generator), keep the lowest
+  CSIPHY, CSID and VFE clock rate on msm8998 instead of the highest:
+  nothing in this kernel raises the CX/MMSS voltage for camss.
+---
+ .../platform/qcom/camss/camss-csid-4-7.c      | 13 ++++++++
+ .../media/platform/qcom/camss/camss-csid.c    |  3 +-
+ .../qcom/camss/camss-csiphy-3ph-1-0.c         | 30 +++++++++++++++++++
+ .../media/platform/qcom/camss/camss-csiphy.c  |  3 +-
+ drivers/media/platform/qcom/camss/camss-vfe.c |  3 +-
+ 5 files changed, 49 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/media/platform/qcom/camss/camss-csid-4-7.c b/drivers/media/platform/qcom/camss/camss-csid-4-7.c
+index e7436ec6d..eae822584 100644
+--- a/drivers/media/platform/qcom/camss/camss-csid-4-7.c
++++ b/drivers/media/platform/qcom/camss/camss-csid-4-7.c
+@@ -284,6 +284,19 @@ static void csid_configure_stream(struct csid_device *csid, u8 enable)
+ 			writel_relaxed(val, csid->base + CAMSS_CSID_TG_CTRL);
+ 		}
+ 	} else {
++		if (csid->camss->version == CAMSS_8998)
++			dev_info(csid->camss->dev,
++				 "csid%u stop: core0 0x%08x core1 0x%08x irq 0x%08x short 0x%08x long 0x%08x pkts %u ecc %u crc %u\n",
++				 csid->id,
++				 readl_relaxed(csid->base + CAMSS_CSID_CORE_CTRL_0),
++				 readl_relaxed(csid->base + CAMSS_CSID_CORE_CTRL_1),
++				 readl_relaxed(csid->base + CAMSS_CSID_IRQ_STATUS),
++				 readl_relaxed(csid->base + 0x078),
++				 readl_relaxed(csid->base + 0x07c),
++				 readl_relaxed(csid->base + 0x098),
++				 readl_relaxed(csid->base + 0x09c),
++				 readl_relaxed(csid->base + 0x0a0));
++
+ 		if (tg->enabled) {
+ 			val = CAMSS_CSID_TG_CTRL_DISABLE;
+ 			writel_relaxed(val, csid->base + CAMSS_CSID_TG_CTRL);
+diff --git a/drivers/media/platform/qcom/camss/camss-csid.c b/drivers/media/platform/qcom/camss/camss-csid.c
+index bfeb22fed..1c026b746 100644
+--- a/drivers/media/platform/qcom/camss/camss-csid.c
++++ b/drivers/media/platform/qcom/camss/camss-csid.c
+@@ -123,7 +123,8 @@ static int csid_set_clock_rates(struct csid_device *csid)
+ 
+ 			/* if sensor pixel clock is not available */
+ 			/* set highest possible CSID clock rate */
+-			if (min_rate == 0)
++			if (min_rate == 0 &&
++			    csid->camss->version != CAMSS_8998)
+ 				j = clock->nfreqs - 1;
+ 
+ 			rate = clk_round_rate(clock->clk, clock->freq[j]);
+diff --git a/drivers/media/platform/qcom/camss/camss-csiphy-3ph-1-0.c b/drivers/media/platform/qcom/camss/camss-csiphy-3ph-1-0.c
+index bee18c30d..2bd941b13 100644
+--- a/drivers/media/platform/qcom/camss/camss-csiphy-3ph-1-0.c
++++ b/drivers/media/platform/qcom/camss/camss-csiphy-3ph-1-0.c
+@@ -14,6 +14,12 @@
+ #include <linux/delay.h>
+ #include <linux/interrupt.h>
+ #include <linux/io.h>
++#include <linux/module.h>
++
++/* TEST ONLY: 0 = computed settle count, 1..255 = use this value */
++static unsigned int csiphy_settle_cnt;
++module_param(csiphy_settle_cnt, uint, 0644);
++MODULE_PARM_DESC(csiphy_settle_cnt, "TEST ONLY: msm8998 CSIPHY settle count override (0 = computed)");
+ 
+ #define CSIPHY_3PH_LNn_CFG1(n)			(0x000 + 0x100 * (n))
+ #define CSIPHY_3PH_LNn_CFG1_SWI_REC_DLY_PRG	(BIT(7) | BIT(6))
+@@ -552,6 +558,17 @@ static void csiphy_lanes_enable(struct csiphy_device *csiphy,
+ 	for (i = 0; i < c->num_data; i++)
+ 		val |= BIT(c->data[i].pos * 2);
+ 
++	if (csiphy->camss->version == CAMSS_8998) {
++		u8 calc = settle_cnt;
++
++		if (csiphy_settle_cnt && csiphy_settle_cnt < 256)
++			settle_cnt = csiphy_settle_cnt;
++		dev_info(csiphy->camss->dev,
++			 "csiphy%u: link %lld Hz, timer %u Hz, settle %u (computed %u), lanes %u, ctrl5 0x%02x\n",
++			 csiphy->id, link_freq, csiphy->timer_clk_rate,
++			 settle_cnt, calc, c->num_data, val);
++	}
++
+ 	writel_relaxed(val, csiphy->base + CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(5));
+ 
+ 	val = CSIPHY_3PH_CMN_CSI_COMMON_CTRL6_COMMON_PWRDN_B;
+@@ -576,6 +593,19 @@ static void csiphy_lanes_enable(struct csiphy_device *csiphy,
+ static void csiphy_lanes_disable(struct csiphy_device *csiphy,
+ 				 struct csiphy_config *cfg)
+ {
++	if (csiphy->camss->version == CAMSS_8998) {
++		u32 st[11];
++		int i;
++
++		for (i = 0; i < 11; i++)
++			st[i] = readl_relaxed(csiphy->base +
++					      CSIPHY_3PH_CMN_CSI_COMMON_STATUSn(i));
++		dev_info(csiphy->camss->dev,
++			 "csiphy%u stop: status0-10 %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n",
++			 csiphy->id, st[0], st[1], st[2], st[3], st[4], st[5],
++			 st[6], st[7], st[8], st[9], st[10]);
++	}
++
+ 	writel_relaxed(0, csiphy->base +
+ 			  CSIPHY_3PH_CMN_CSI_COMMON_CTRLn(5));
+ 
+diff --git a/drivers/media/platform/qcom/camss/camss-csiphy.c b/drivers/media/platform/qcom/camss/camss-csiphy.c
+index 88ea434fa..c8f2bc85c 100644
+--- a/drivers/media/platform/qcom/camss/camss-csiphy.c
++++ b/drivers/media/platform/qcom/camss/camss-csiphy.c
+@@ -173,7 +173,8 @@ static int csiphy_set_clock_rates(struct csiphy_device *csiphy)
+ 
+ 			/* if sensor pixel clock is not available */
+ 			/* set highest possible CSIPHY clock rate */
+-			if (min_rate == 0)
++			if (min_rate == 0 &&
++			    csiphy->camss->version != CAMSS_8998)
+ 				j = clock->nfreqs - 1;
+ 
+ 			round_rate = clk_round_rate(clock->clk, clock->freq[j]);
+diff --git a/drivers/media/platform/qcom/camss/camss-vfe.c b/drivers/media/platform/qcom/camss/camss-vfe.c
+index 0e119a860..075e53a62 100644
+--- a/drivers/media/platform/qcom/camss/camss-vfe.c
++++ b/drivers/media/platform/qcom/camss/camss-vfe.c
+@@ -491,7 +491,8 @@ static int vfe_set_clock_rates(struct vfe_device *vfe)
+ 
+ 			/* if sensor pixel clock is not available */
+ 			/* set highest possible VFE clock rate */
+-			if (min_rate == 0)
++			if (min_rate == 0 &&
++			    vfe->camss->version != CAMSS_8998)
+ 				j = clock->nfreqs - 1;
+ 
+ 			rate = clk_round_rate(clock->clk, clock->freq[j]);
+-- 
+2.53.0
+

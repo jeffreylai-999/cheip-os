@@ -1,0 +1,63 @@
+From afc8bd42c77de92fefc1233c1d96d9f1db9127d9 Mon Sep 17 00:00:00 2001
+From: prep <prep@localhost>
+Date: Fri, 1 Jan 2027 20:30:10 +0800
+Subject: [PATCH 2/2] TEST-ONLY: arm64: dts: msm8998-oneplus-dumpling: enable
+ the IMX371
+
+Loading imx371.ko with this applied powers the sensor. Only for a
+temporary boot, with imx371.ko kept out of the modules directory so that
+it cannot load by itself, and only after MCLK1 was read back as 24 MHz.
+---
+ .../boot/dts/qcom/msm8998-oneplus-dumpling.dts     | 14 +++++++++-----
+ 1 file changed, 9 insertions(+), 5 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/msm8998-oneplus-dumpling.dts b/arch/arm64/boot/dts/qcom/msm8998-oneplus-dumpling.dts
+index 68e2d8516..7bfa218d7 100644
+--- a/arch/arm64/boot/dts/qcom/msm8998-oneplus-dumpling.dts
++++ b/arch/arm64/boot/dts/qcom/msm8998-oneplus-dumpling.dts
+@@ -76,7 +76,7 @@ cam_front_vana: cam-front-vana-regulator {
+ 		vin-supply = <&vreg_bob>;
+ 		pinctrl-names = "default";
+ 		pinctrl-0 = <&cam_front_vana_en>;
+-		status = "disabled";
++		status = "okay";
+ 	};
+ 
+ 	cam_front_vdig: cam-front-vdig-regulator {
+@@ -87,7 +87,7 @@ cam_front_vdig: cam-front-vdig-regulator {
+ 		vin-supply = <&vreg_s3a_1p35>;
+ 		pinctrl-names = "default";
+ 		pinctrl-0 = <&cam_front_vdig_en>;
+-		status = "disabled";
++		status = "okay";
+ 	};
+ };
+ 
+@@ -128,8 +128,6 @@ csiphy2_ep: endpoint {
+ 				clock-lanes = <7>;
+ 				data-lanes = <0 1 2 3>;
+ 				remote-endpoint = <&imx371_ep>;
+-				/* or camss waits forever for the sensor */
+-				status = "disabled";
+ 			};
+ 		};
+ 	};
+@@ -165,7 +163,7 @@ imx371: camera@10 {
+ 		/* from the OnePlus 5T fork, not checked with a picture */
+ 		rotation = <270>;
+ 
+-		status = "disabled";
++		status = "okay";
+ 
+ 		port {
+ 			imx371_ep: endpoint {
+@@ -176,3 +174,9 @@ imx371_ep: endpoint {
+ 		};
+ 	};
+ };
++
++/* the stock kernel pulls the bus up as well */
++&cci0_default {
++	/delete-property/ bias-disable;
++	bias-pull-up;
++};

@@ -1,0 +1,58 @@
+From 3d0dd2cdb4ef18eb2dd567630a93303563fe174c Mon Sep 17 00:00:00 2001
+From: Giuseppe Maggio <jertlok@proton.me>
+Date: Fri, 1 Jan 2027 20:29:46 +0800
+Subject: [PATCH 17/33] clk: qcom: mmcc-msm8998: add the missing mnd_width to
+ the MCLK RCGs
+
+mclk0..3_clk_src do not set .mnd_width, so clk-rcg2 treats them as having no
+M/N counter. For F(24000000, P_GPLL0_DIV, 1, 2, 25) it then skips M/N/D and
+never sets dual-edge mode, and the RCG outputs the undivided 300 MHz parent
+although clk_set_rate() returns 0.
+
+Backport to 6.1.0 of porthole-dev pmaports patch 0069 (Pixel 2 XL), also
+carried by linux-lg-v30-joan as 67ab4611b28c. Same four lines, new context.
+The vendor msm-4.4 driver uses set_rate_mnd for the same four RCGs.
+
+DRAFT: compile-checked only, not run on a OnePlus 5T.
+
+Link: https://github.com/ShapeShifter499/linux-lg-v30-joan/commit/67ab4611b28c9d856e8045066939941fb2407c29
+---
+ drivers/clk/qcom/mmcc-msm8998.c | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/drivers/clk/qcom/mmcc-msm8998.c b/drivers/clk/qcom/mmcc-msm8998.c
+index 07dfdb9e2..3778384c1 100644
+--- a/drivers/clk/qcom/mmcc-msm8998.c
++++ b/drivers/clk/qcom/mmcc-msm8998.c
+@@ -928,6 +928,7 @@ static const struct freq_tbl ftbl_mclk_clk_src[] = {
+ 
+ static struct clk_rcg2 mclk0_clk_src = {
+ 	.cmd_rcgr = 0x3360,
++	.mnd_width = 8,
+ 	.hid_width = 5,
+ 	.parent_map = mmss_xo_mmpll4_mmpll7_mmpll10_gpll0_gpll0_div_map,
+ 	.freq_tbl = ftbl_mclk_clk_src,
+@@ -941,6 +942,7 @@ static struct clk_rcg2 mclk0_clk_src = {
+ 
+ static struct clk_rcg2 mclk1_clk_src = {
+ 	.cmd_rcgr = 0x3390,
++	.mnd_width = 8,
+ 	.hid_width = 5,
+ 	.parent_map = mmss_xo_mmpll4_mmpll7_mmpll10_gpll0_gpll0_div_map,
+ 	.freq_tbl = ftbl_mclk_clk_src,
+@@ -954,6 +956,7 @@ static struct clk_rcg2 mclk1_clk_src = {
+ 
+ static struct clk_rcg2 mclk2_clk_src = {
+ 	.cmd_rcgr = 0x33c0,
++	.mnd_width = 8,
+ 	.hid_width = 5,
+ 	.parent_map = mmss_xo_mmpll4_mmpll7_mmpll10_gpll0_gpll0_div_map,
+ 	.freq_tbl = ftbl_mclk_clk_src,
+@@ -967,6 +970,7 @@ static struct clk_rcg2 mclk2_clk_src = {
+ 
+ static struct clk_rcg2 mclk3_clk_src = {
+ 	.cmd_rcgr = 0x33f0,
++	.mnd_width = 8,
+ 	.hid_width = 5,
+ 	.parent_map = mmss_xo_mmpll4_mmpll7_mmpll10_gpll0_gpll0_div_map,
+ 	.freq_tbl = ftbl_mclk_clk_src,

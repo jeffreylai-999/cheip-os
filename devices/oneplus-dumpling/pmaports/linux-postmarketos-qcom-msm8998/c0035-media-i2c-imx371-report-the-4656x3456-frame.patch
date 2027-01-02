@@ -1,0 +1,66 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jeffreylai-999 <jeffreylai-999@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 10:02:22 +0800
+Subject: [PATCH 2/3] media: i2c: imx371: report the 4656x3456 frame the mode
+ programs
+
+The only mode is described as 4656x3496, but its register list crops the
+output: DIG_CROP_Y_OFFSET (0x040a) = 20, DIG_CROP_IMAGE_HEIGHT (0x040e)
+and Y_OUT_SIZE (0x034e) = 0x0d80 = 3456. The sensor therefore sends 3456
+lines per frame while the pad format, and with it every buffer size
+downstream, says 3496.
+
+Describe the frame that is actually sent: 4656x3456, crop rectangle
+starting at row 20. The frame length stays 3552 lines (VTS), so the
+default vertical blanking grows from 56 to 96 lines and the frame rate
+does not change.
+
+The same mismatch is in the sdm845-mainline driver this one was taken
+from.
+---
+ drivers/media/i2c/imx371.c | 14 +++++++++++---
+ 1 file changed, 11 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/media/i2c/imx371.c b/drivers/media/i2c/imx371.c
+index e1a9c2ecd..17ad248ee 100644
+--- a/drivers/media/i2c/imx371.c
++++ b/drivers/media/i2c/imx371.c
+@@ -158,6 +158,14 @@ static const struct regmap_config imx371_regmap_config = {
+ #define IMX371_PIXEL_ARRAY_WIDTH	4656U
+ #define IMX371_PIXEL_ARRAY_HEIGHT	3496U
+ 
++/*
++ * mode_4656x3496_regs reads all 3496 rows (Y_ADD 0..0x0da7) but crops the
++ * output digitally to 3456 rows from row 20 (DIG_CROP 0x040a/0x040e and
++ * Y_OUT_SIZE 0x034e = 0x0d80).
++ */
++#define IMX371_MODE_OUT_TOP		20U
++#define IMX371_MODE_OUT_HEIGHT		3456U
++
+ /* CCS regs */
+ #define IMX371_REG_PLL_MULT_DRIV                  CCI_REG8(0x0310)
+ #define IMX371_REG_IVTPXCK_DIV                    CCI_REG8(0x0301)
+@@ -572,7 +580,7 @@ static const struct imx371_link_freq_config link_freq_configs_24[] = {
+ static const struct imx371_mode supported_modes[] = {
+ 	{
+ 		.width = IMX371_PIXEL_ARRAY_WIDTH,
+-		.height = IMX371_PIXEL_ARRAY_HEIGHT,
++		.height = IMX371_MODE_OUT_HEIGHT,
+ 		.vts_def = IMX371_VTS_30FPS,
+ 		.vts_min = IMX371_VTS_30FPS,
+ 		.reg_list = {
+@@ -582,9 +590,9 @@ static const struct imx371_mode supported_modes[] = {
+ 		.link_freq_index = IMX371_LINK_FREQ_1308MBPS,
+ 		.crop = {
+ 			.left = IMX371_PIXEL_ARRAY_LEFT,
+-			.top = IMX371_PIXEL_ARRAY_TOP,
++			.top = IMX371_MODE_OUT_TOP,
+ 			.width = IMX371_PIXEL_ARRAY_WIDTH,
+-			.height = IMX371_PIXEL_ARRAY_HEIGHT,
++			.height = IMX371_MODE_OUT_HEIGHT,
+ 		},
+ 	},
+ };
+-- 
+2.53.0
+

@@ -1,0 +1,32 @@
+From 1beac8db5516fde1118e20e0c3afac96053f3b8b Mon Sep 17 00:00:00 2001
+From: draft <draft@localhost>
+Date: Fri, 1 Jan 2027 19:44:24 +0800
+Subject: [PATCH 19/33] clk: qcom: mmcc-msm8998: keep the MMSS config NoC AHB
+ clock on
+
+Clean apply of V30 62a2176073e7 (porthole 0094, Giuseppe Maggio).
+---
+ drivers/clk/qcom/mmcc-msm8998.c | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/clk/qcom/mmcc-msm8998.c b/drivers/clk/qcom/mmcc-msm8998.c
+index ff96235e1..257dc884a 100644
+--- a/drivers/clk/qcom/mmcc-msm8998.c
++++ b/drivers/clk/qcom/mmcc-msm8998.c
+@@ -2475,7 +2475,15 @@ static struct clk_branch fd_ahb_clk = {
+ 			.parent_hws = (const struct clk_hw *[]){ &ahb_clk_src.clkr.hw },
+ 			.num_parents = 1,
+ 			.ops = &clk_branch2_ops,
+-			.flags = CLK_SET_RATE_PARENT,
++			/*
++			 * The MMSS config NoC carries every register access
++			 * inside MMSS, including the CBCRs of this controller's
++			 * own branches. With it gated a branch enable writes
++			 * the enable bit and then times out waiting for the
++			 * halt bit, so the consumer sees -EBUSY. Same reason
++			 * gcc_mmss_noc_cfg_ahb_clk is critical one level up.
++			 */
++			.flags = CLK_IS_CRITICAL | CLK_SET_RATE_PARENT,
+ 		},
+ 	},
+ };

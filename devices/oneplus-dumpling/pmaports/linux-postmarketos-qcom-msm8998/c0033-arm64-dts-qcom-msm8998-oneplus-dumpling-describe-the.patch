@@ -1,0 +1,139 @@
+From d4d44c404503c97ac0962c8af2753144e90e7441 Mon Sep 17 00:00:00 2001
+From: draft <draft@localhost>
+Date: Fri, 1 Jan 2027 20:29:27 +0800
+Subject: [PATCH 33/33] arm64: dts: qcom: msm8998-oneplus-dumpling: describe
+ the front camera
+
+CAMSS and CCI bus 0 are enabled so they can probe. The IMX371, its two
+switched rails and the CSIPHY2 endpoint are disabled.
+
+Supplies, GPIOs and mclk come from the stock device tree
+(recovery-3.dts, qcom,camera@2).
+---
+ .../dts/qcom/msm8998-oneplus-dumpling.dts     | 116 ++++++++++++++++++
+ 1 file changed, 116 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/msm8998-oneplus-dumpling.dts b/arch/arm64/boot/dts/qcom/msm8998-oneplus-dumpling.dts
+index 3ebc46ec9..535dc6b3e 100644
+--- a/arch/arm64/boot/dts/qcom/msm8998-oneplus-dumpling.dts
++++ b/arch/arm64/boot/dts/qcom/msm8998-oneplus-dumpling.dts
+@@ -50,3 +50,119 @@ &wcd9335 {
+ 	qcom,hphl-jack-type-normally-open;
+ 	qcom,gnd-jack-type-normally-open;
+ };
++
++/*
++ * Front camera, draft. The sensor and its CSIPHY2 endpoint stay disabled:
++ * no rail, reset or mclk pin is touched. Do not enable them before the
++ * mmcc-msm8998 mnd_width fix is in and MCLK1 was read back as 24 MHz.
++ */
++/ {
++	/* GPIO 85 and 78 switch the analog and digital rails on the board */
++	cam_front_vana: cam-front-vana-regulator {
++		compatible = "regulator-fixed";
++		regulator-name = "cam_front_vana";
++		gpio = <&tlmm 85 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++		vin-supply = <&vreg_bob>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&cam_front_vana_en>;
++		status = "disabled";
++	};
++
++	cam_front_vdig: cam-front-vdig-regulator {
++		compatible = "regulator-fixed";
++		regulator-name = "cam_front_vdig";
++		gpio = <&tlmm 78 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++		vin-supply = <&vreg_s3a_1p35>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&cam_front_vdig_en>;
++		status = "disabled";
++	};
++};
++
++&tlmm {
++	cam_front_vana_en: cam-front-vana-en {
++		pins = "gpio85";
++		function = "gpio";
++		drive-strength = <2>;
++		bias-disable;
++	};
++
++	cam_front_vdig_en: cam-front-vdig-en {
++		pins = "gpio78";
++		function = "gpio";
++		drive-strength = <2>;
++		bias-disable;
++	};
++
++	cam_front_reset: cam-front-reset {
++		pins = "gpio28";
++		function = "gpio";
++		drive-strength = <2>;
++		bias-disable;
++	};
++};
++
++&camss {
++	status = "okay";
++
++	vdda-supply = <&vreg_l2a_1p2>;
++	vdd_sec-supply = <&vreg_l1a_0p875>;
++
++	ports {
++		port@2 {
++			reg = <2>;
++
++			csiphy2_ep: endpoint {
++				clock-lanes = <7>;
++				data-lanes = <0 1 2 3>;
++				remote-endpoint = <&imx371_ep>;
++				/* or camss waits forever for the sensor */
++				status = "disabled";
++			};
++		};
++	};
++};
++
++&cci {
++	status = "okay";
++	/* bus 0 only, bus 1 is the second rear camera */
++	pinctrl-0 = <&cci0_default>;
++};
++
++&cci_i2c1 {
++	status = "disabled";
++};
++
++&cci_i2c0 {
++	imx371: camera@10 {
++		compatible = "sony,imx371";
++		reg = <0x10>;
++
++		clocks = <&mmcc CAMSS_MCLK1_CLK>;
++
++		pinctrl-names = "default";
++		pinctrl-0 = <&cam_mclk1_default &cam_front_reset>;
++
++		reset-gpios = <&tlmm 28 GPIO_ACTIVE_LOW>;
++
++		vio-supply = <&vreg_lvs1a_1p8>;
++		vana-supply = <&cam_front_vana>;
++		vcore-supply = <&cam_front_vdig>;
++
++		orientation = <0>;
++		/* from the OnePlus 5T fork, not checked with a picture */
++		rotation = <270>;
++
++		status = "disabled";
++
++		port {
++			imx371_ep: endpoint {
++				data-lanes = <1 2 3 4>;
++				link-frequencies = /bits/ 64 <654000000>;
++				remote-endpoint = <&csiphy2_ep>;
++			};
++		};
++	};
++};

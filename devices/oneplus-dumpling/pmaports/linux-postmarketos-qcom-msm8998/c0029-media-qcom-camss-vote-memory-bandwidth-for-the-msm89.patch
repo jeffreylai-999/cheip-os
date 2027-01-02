@@ -1,0 +1,79 @@
+From 746eb91c90ae41cd215136b6185c41aa1199bac7 Mon Sep 17 00:00:00 2001
+From: draft <draft@localhost>
+Date: Fri, 1 Jan 2027 19:44:24 +0800
+Subject: [PATCH 29/33] media: qcom: camss: vote memory bandwidth for the
+ msm8998 CAMSS
+
+Hand port of the vfe-mem half of V30 9adb93cf654c (Lance).
+
+V30 c12412a251cd (power domain refcount) is not needed on 6.1:
+vfe_pm_domain_off() here drops one link reference and never clears the
+pointer, so the bug that patch fixes is not present.
+---
+ drivers/media/platform/qcom/camss/camss.c | 19 +++++++++++++++++++
+ drivers/media/platform/qcom/camss/camss.h |  1 +
+ 2 files changed, 20 insertions(+)
+
+diff --git a/drivers/media/platform/qcom/camss/camss.c b/drivers/media/platform/qcom/camss/camss.c
+index fc6e575ad..e58c66638 100644
+--- a/drivers/media/platform/qcom/camss/camss.c
++++ b/drivers/media/platform/qcom/camss/camss.c
+@@ -1062,6 +1062,18 @@ static const struct resources_icc icc_res_sm8250[] = {
+ 	},
+ };
+ 
++/*
++ * Value from V30 9adb93cf654c. That patch also votes an "ahb" path; the 6.1
++ * msm8998 display only votes its memory path, so do the same here.
++ */
++static const struct resources_icc icc_res_8998[] = {
++	{
++		.name = "vfe-mem",
++		.icc_bw_tbl.avg = 939524,
++		.icc_bw_tbl.peak = 1342177,
++	},
++};
++
+ /*
+  * camss_add_clock_margin - Add margin to clock frequency rate
+  * @rate: Clock frequency rate
+@@ -1717,6 +1729,9 @@ static int camss_icc_get(struct camss *camss)
+ 	if (camss->version == CAMSS_8250) {
+ 		icc_res = &icc_res_sm8250[0];
+ 		nbr_icc_paths =	ICC_SM8250_COUNT;
++	} else if (camss->version == CAMSS_8998) {
++		icc_res = &icc_res_8998[0];
++		nbr_icc_paths = ICC_8998_COUNT;
+ 	}
+ 
+ 	for (i = 0; i < nbr_icc_paths; i++) {
+@@ -1954,6 +1969,8 @@ static int __maybe_unused camss_runtime_suspend(struct device *dev)
+ 
+ 	if (camss->version == CAMSS_8250)
+ 		nbr_icc_paths =	ICC_SM8250_COUNT;
++	else if (camss->version == CAMSS_8998)
++		nbr_icc_paths = ICC_8998_COUNT;
+ 
+ 	for (i = 0; i < nbr_icc_paths; i++) {
+ 		ret = icc_set_bw(camss->icc_path[i], 0, 0);
+@@ -1973,6 +1990,8 @@ static int __maybe_unused camss_runtime_resume(struct device *dev)
+ 
+ 	if (camss->version == CAMSS_8250)
+ 		nbr_icc_paths =	ICC_SM8250_COUNT;
++	else if (camss->version == CAMSS_8998)
++		nbr_icc_paths = ICC_8998_COUNT;
+ 
+ 	for (i = 0; i < nbr_icc_paths; i++) {
+ 		ret = icc_set_bw(camss->icc_path[i],
+diff --git a/drivers/media/platform/qcom/camss/camss.h b/drivers/media/platform/qcom/camss/camss.h
+index 2c47ada53..71997b61b 100644
+--- a/drivers/media/platform/qcom/camss/camss.h
++++ b/drivers/media/platform/qcom/camss/camss.h
+@@ -83,6 +83,7 @@ enum camss_version {
+ 
+ enum icc_count {
+ 	ICC_DEFAULT_COUNT = 0,
++	ICC_8998_COUNT = 1,
+ 	ICC_SM8250_COUNT = 4,
+ };
+ 
